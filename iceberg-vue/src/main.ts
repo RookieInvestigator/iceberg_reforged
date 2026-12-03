@@ -2,6 +2,9 @@ import { createApp } from 'vue'
 import App from './App.vue'
 import router from './router'
 import { reportError } from './lib/report'
+// 侧效应导入：动效偏好单例在此初始化，把 `data-motion` 落到 <html> 上供全局 CSS 使用。
+// 必须在任何页面挂载前执行，否则未接入该模块的路由拿不到站点级减弱动效开关。
+import './lib/motion'
 import MirrorText from './components/ui/MirrorText.vue'
 import './styles/global.css'
 

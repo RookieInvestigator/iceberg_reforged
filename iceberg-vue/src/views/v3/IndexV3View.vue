@@ -5,6 +5,7 @@ import { useEventListener } from '@vueuse/core'
 import { useStore } from '@nanostores/vue'
 
 import { formatUnixDate } from '../../lib/data'
+import { prefersReducedMotion } from '../../lib/motion'
 import { toPlainText } from '../../lib/richText'
 import { applySeoMeta, resolveRouteSeo, SITE_NAME } from '../../lib/seo'
 import { useI18n } from '../../lib/useI18n'
@@ -22,7 +23,7 @@ import { V3_CTX_KEY, type V3Context } from '../../lib/v3/keys'
 import {
   fontSize, floatMode, detailMode, filterMode, immersiveMode, bgMode,
   scatterMode, showTrail, FONT_SCALE_MAP, v3Density, v3Align,
-  colorblindMode, showFavMark, showEntryTags, reducedMotion,
+  colorblindMode, showFavMark, showEntryTags,
   searchQuery, activeCategories, activeTags,
   hiddenCategories, hiddenTags, specialFilter, favFilter,
   tagFilterMode, searchMode, searchFuzzyMode, sortMode,
@@ -76,7 +77,6 @@ const align = useStore(v3Align)
 const cb = useStore(colorblindMode)
 const favMark = useStore(showFavMark)
 const entryTags = useStore(showEntryTags)
-const redMotion = useStore(reducedMotion)
 
 interface WallApi {
   flush: () => void
@@ -260,7 +260,7 @@ function openEntry(
       const el = wallRef.value?.getEl(id)
       const visible = !!el && el.isConnected && !el.classList.contains('is-hidden')
       if (visible && el) {
-        el.scrollIntoView({ behavior: reducedMotion.get() ? 'auto' : 'smooth', block: 'center' })
+        el.scrollIntoView({ behavior: prefersReducedMotion() ? 'auto' : 'smooth', block: 'center' })
         window.clearTimeout(randomTipTimer)
         randomTipTimer = window.setTimeout(() => showHover(el, id), 600)
         return
@@ -338,7 +338,7 @@ function jumpTier(name: string) {
   flushWall()
   const scrollTry = (tries: number) => {
     const el = document.querySelector<HTMLElement>(`.v3-tier[data-tier="${CSS.escape(name)}"]`)
-    if (el) { el.scrollIntoView({ behavior: reducedMotion.get() ? 'auto' : 'smooth', block: 'start' }); return }
+    if (el) { el.scrollIntoView({ behavior: prefersReducedMotion() ? 'auto' : 'smooth', block: 'start' }); return }
     if (tries > 0) requestAnimationFrame(() => scrollTry(tries - 1))
   }
   requestAnimationFrame(() => scrollTry(6))
@@ -423,9 +423,7 @@ watch(detailModeVal, (m) => {
   if (m === 'modal') hideHover()
 }, { immediate: true })
 
-watch(redMotion, (v) => {
-  if (typeof document !== 'undefined') document.documentElement.setAttribute('data-motion', v ? 'reduce' : 'auto')
-}, { immediate: true })
+// 减弱动效的 `data-motion` 属性由 lib/motion.ts 全局维护（系统偏好 ∪ 站点开关），此处不再重复写入
 
 watch(fs, (v) => {
   if (typeof document !== 'undefined') {

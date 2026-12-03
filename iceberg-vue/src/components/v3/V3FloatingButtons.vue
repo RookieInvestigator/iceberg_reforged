@@ -4,7 +4,8 @@ import { useEventListener } from '@vueuse/core'
 import { useStore } from '@nanostores/vue'
 import { Filter, Shuffle, Settings, ArrowUp } from '@lucide/vue'
 import { useI18n } from '../../lib/useI18n'
-import { showRandomBtn, immersiveMode, reducedMotion, hasActiveFilterAtom } from '../../lib/v3/store'
+import { showRandomBtn, immersiveMode, hasActiveFilterAtom } from '../../lib/v3/store'
+import { prefersReducedMotion } from '../../lib/motion'
 import { V3_CTX_KEY } from '../../lib/v3/keys'
 
 const ctx = inject(V3_CTX_KEY)
@@ -27,11 +28,11 @@ function onScroll() {
 }
 
 function scrollTop() {
-  window.scrollTo({ top: 0, behavior: reducedMotion.get() ? 'auto' : 'smooth' })
+  window.scrollTo({ top: 0, behavior: prefersReducedMotion() ? 'auto' : 'smooth' })
 }
 
 function scrollBottom() {
-  window.scrollTo({ top: document.documentElement.scrollHeight, behavior: reducedMotion.get() ? 'auto' : 'smooth' })
+  window.scrollTo({ top: document.documentElement.scrollHeight, behavior: prefersReducedMotion() ? 'auto' : 'smooth' })
 }
 
 useEventListener(window, 'scroll', onScroll, { passive: true })

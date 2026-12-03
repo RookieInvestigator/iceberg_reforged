@@ -98,3 +98,7 @@
 - 新增**站点级减弱动效开关**（设置项 `reducedMotion`，持久化），与系统
   `prefers-reduced-motion` 取并集：开启后 `html[data-motion="reduce"]`
   全局生效，3D 自动旋转、相机飞行与 CSS 动画一并收敛。
+- `data-motion` 属性收敛为**单一所有者**：只由 `lib/motion.ts` 写入，并在 `main.ts`
+  侧效应导入以保证任何路由挂载前即生效。此前 V3 视图另有一处重复写入且仅在进入
+  主图时才生效 —— `/legacy`、`/stars` 等页面拿不到站点开关，离开主图后属性还会残留。
+- V3 滚动跳转改读统一的 `prefersReducedMotion()`（原读裸 atom，忽略系统偏好）。
