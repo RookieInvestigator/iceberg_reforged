@@ -2256,6 +2256,42 @@ export function computeConstellationsLayout(
     pSize[wIdx] = 3.6
   }
 
+  // 5. 少量背景游离/跨星座关联丝线（primary: false）：保留极简呼吸感，只连近中距高亲和边
+  const primaryArcKeys = new Set<string>()
+  for (const arc of arcs) {
+    primaryArcKeys.add(`${Math.min(arc.a, arc.b)}:${Math.max(arc.a, arc.b)}`)
+  }
+  const bgCandidates: Array<{ a: number; b: number; explicit: boolean; rankScore: number }> = []
+  for (const e of graph.edges) {
+    const key = `${Math.min(e.a, e.b)}:${Math.max(e.a, e.b)}`
+    if (primaryArcKeys.has(key)) continue
+    const dx = wrapDelta(px[e.b]! - px[e.a]!, SKY_PERIOD_W)
+    const dy = wrapDelta(py[e.b]! - py[e.a]!, SKY_PERIOD_H)
+    const dist = Math.hypot(dx, dy)
+    if (dist < 42 || dist > 460) continue
+    const rankScore = e.w * (e.explicit ? 1.8 : 1) - dist * 0.0085
+    bgCandidates.push({ a: e.a, b: e.b, explicit: Boolean(e.explicit), rankScore })
+  }
+  bgCandidates.sort((x, y) => y.rankScore - x.rankScore)
+
+  const bgMaxArcs = Math.min(Math.max(4, Math.round(n * 0.14)), 135)
+  const bgDeg = new Uint8Array(n)
+  let bgAdded = 0
+  for (const cand of bgCandidates) {
+    if (bgAdded >= bgMaxArcs) break
+    if (bgDeg[cand.a]! >= 2 || bgDeg[cand.b]! >= 2) continue
+    bgDeg[cand.a] = bgDeg[cand.a]! + 1
+    bgDeg[cand.b] = bgDeg[cand.b]! + 1
+    arcs.push({
+      a: cand.a,
+      b: cand.b,
+      constellationId: -1,
+      primary: false,
+      explicit: cand.explicit,
+    })
+    bgAdded++
+  }
+
   let realMinX = Infinity
   let realMinY = Infinity
   let realMaxX = -Infinity

@@ -11,12 +11,13 @@
  * 标题/正文、`categories.csv` 的副分类、`overrides.csv` 的覆盖值都会一致生效；
  * 用原始 `item.category` 筛选会漏掉副表里挂了副分类的词条。
  */
-import { computed } from 'vue'
+import { computed, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ArrowLeft, TriangleAlert } from '@lucide/vue'
 import { useIcebergDataSource } from '../lib/iceberg/useIcebergDataSource'
 import { categoryFromSlug, categorySlug } from '../lib/iceberg/categorySlug'
 import { itemCategories } from '../lib/iceberg/extraCategories'
+import { applySeoMeta, resolveRouteSeo, SITE_NAME } from '../lib/seo'
 import { useI18n } from '../lib/useI18n'
 import FlowBackground from '../components/layout/FlowBackground.vue'
 import RichText from '../components/ui/RichText.vue'
@@ -52,6 +53,28 @@ function entryHash(id: string) {
 
 /** 分类下没有描述的词条：正文空着会变成薄内容页，统一给一句可读的说明 */
 const noDesc = computed(() => t('noDescShort'))
+
+watch(
+  [category, items],
+  ([cat, list]) => {
+    if (!cat) {
+      applySeoMeta(resolveRouteSeo(route.path, route.params))
+      return
+    }
+    const repPool = list.filter((it) => Boolean((it.desc || '').trim()))
+    const examples = (repPool.length >= 3 ? repPool : list)
+      .slice(0, 3)
+      .map((it) => it.title.replace(/（[^）]*）|\([^)]*\)/g, '').replace(/[《》]/g, '').trim())
+      .filter(Boolean)
+      .join('、')
+    applySeoMeta({
+      title: `${cat} · ${SITE_NAME}`,
+      description: `中文兔子洞冰山图「${cat}」分类共收录 ${list.length} 条词条${examples ? `，涵盖 ${examples} 等` : ''}，提供完整标题、层级标签与档案正文浏览。`,
+      canonicalPath: `/category/${categorySlug(cat)}/`,
+    })
+  },
+  { immediate: true },
+)
 </script>
 
 <template>

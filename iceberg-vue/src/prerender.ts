@@ -40,8 +40,9 @@ const base = import.meta.env.BASE_URL
 const SITE = '中文兔子洞冰山图'
 /** 全站词条总数：多处 description / 正文都要用 */
 const TOTAL_ITEMS = Object.values(data.tiers).reduce((n, t) => n + ((t as unknown[] | undefined)?.length || 0), 0)
+const TIER_COUNT = (data.tierOrder || []).length || 9
 /** 首页之外的页面也各自给一句，避免全站同一句 description */
-const SITE_DESC = '中文兔子洞冰山图——社区共建的中文怪谈、都市传说、未解之谜与怪奇内容。'
+const SITE_DESC = `社区共建的中文兔子洞冰山图，按 ${TIER_COUNT} 个深渊层级、${Object.keys(data.categoryColors || {}).length || 15} 大分类收录 ${TOTAL_ITEMS} 条中文互联网怪谈、都市传说、未解之谜与冷知识档案，支持词条星图、3D 冰山与古籍线装模式。`
 /** 分类数 / 标签数：handbook description 用（handbookHtml 内部另有一份局部变量） */
 const CATEGORY_COUNT = Object.keys(data.categoryColors || {}).length
 const TAG_COUNT = Object.keys(data.tagMap || {}).length
@@ -117,10 +118,15 @@ function clampDesc(s: string): string {
  */
 function headFor(path: string, title: string, desc: string, opts?: { jsonLd?: unknown; noindex?: boolean }) {
   const canonical = canonicalUrl(path)
+  const clampedDesc = clampDesc(desc)
   const elements: unknown[] = [
     { type: 'link', props: { rel: 'canonical', href: canonical } },
     { type: 'meta', props: { property: 'og:url', content: canonical } },
-    { type: 'meta', props: { name: 'description', content: clampDesc(desc) } },
+    { type: 'meta', props: { property: 'og:title', content: title } },
+    { type: 'meta', props: { property: 'og:description', content: clampedDesc } },
+    { type: 'meta', props: { name: 'twitter:title', content: title } },
+    { type: 'meta', props: { name: 'twitter:description', content: clampedDesc } },
+    { type: 'meta', props: { name: 'description', content: clampedDesc } },
   ]
   if (opts?.noindex) {
     elements.push({ type: 'meta', props: { name: 'robots', content: 'noindex, follow' } })
@@ -150,6 +156,7 @@ function nav(): string {
     <a href="${base}features/" class="text-sky-300 hover:text-sky-200">专题</a>
     <a href="${base}on-this-day/" class="text-sky-300 hover:text-sky-200">历史上的今天</a>
     <a href="${base}ancient-book/" class="text-sky-300 hover:text-sky-200">古籍</a>
+    <a href="${base}stars/" class="text-sky-300 hover:text-sky-200">词条星图</a>
     <a href="${base}3d/" class="text-sky-300 hover:text-sky-200">3D 冰山</a>
   </nav>`
 }
@@ -495,6 +502,7 @@ function starsHtml(): string {
     <h1 class="text-2xl font-black tracking-wider">词条星图</h1>
     <p class="mt-3 text-sm leading-7 text-gray-400">把 ${total} 条词条按语义实体（地名 / 时间 / 名词 / 发布平台）摊在一张可无限拖拽的星图上：词条是星，关系是线。需要启用 JavaScript 才能进入完整星图。</p>
     <p class="mt-4 text-sm"><a href="${base}" class="text-sky-300 hover:text-sky-200">← 返回冰山图</a></p>
+    ${categoryNavHtml()}
     ${nav()}
   </div>`
 }
@@ -505,28 +513,133 @@ export async function prerender({ url }: { url: string }) {
   const baseLinks = new Set(['/home', '/handbook', '/features', '/on-this-day', '/ancient-book', '/stars', '/3d', ...categoryRoutes])
 
   if (url === '/') {
-    return { html: homeHtml(), links: baseLinks, head: headFor('/', SITE, SITE_DESC) }
+    return {
+      html: homeHtml(),
+      links: baseLinks,
+      head: headFor('/', `${SITE} · 中文互联网怪谈与未解之谜档案`, SITE_DESC, {
+        jsonLd: {
+          '@context': 'https://schema.org',
+          '@type': 'CollectionPage',
+          name: `${SITE} · 中文互联网怪谈与未解之谜档案`,
+          url: SITE_ORIGIN + '/',
+          inLanguage: 'zh-CN',
+          description: SITE_DESC,
+          mainEntity: {
+            '@type': 'Dataset',
+            name: SITE,
+            description: SITE_DESC,
+            url: SITE_ORIGIN + '/',
+            inLanguage: ['zh-CN', 'en', 'ja'],
+            isAccessibleForFree: true,
+            license: 'https://www.gnu.org/licenses/agpl-3.0.html',
+            keywords: ['中文怪谈', '都市传说', '未解之谜', '兔子洞', '冰山图', '互联网怪奇档案'],
+          },
+        },
+      }),
+    }
   }
   if (url === '/legacy') {
-    return { html: homeHtml(), links: baseLinks, head: headFor('/legacy', `${SITE}（旧版）`, `${SITE_DESC}旧版主图界面。`) }
+    return {
+      html: homeHtml(),
+      links: baseLinks,
+      head: headFor('/legacy', `${SITE}（经典版）`, `中文兔子洞冰山图经典浏览界面，收录 ${TOTAL_ITEMS} 条中文怪谈、都市传说、未解之谜与亚文化冷知识词条。`, { noindex: true }),
+    }
   }
   if (url === '/home') {
-    return { html: homeNavHtml(), links: baseLinks, head: headFor('/home', `首页 · ${SITE}`, '中文兔子洞冰山图站点导航') }
+    const canonical = canonicalUrl('/home')
+    return {
+      html: homeNavHtml(),
+      links: baseLinks,
+      head: headFor('/home', `首页 · ${SITE}`, `中文兔子洞冰山图站点导航：快速进入 ${TOTAL_ITEMS} 条词条主图、古籍线装书、词条星图、3D 冰山与历史上的今天档案库。`, {
+        jsonLd: {
+          '@context': 'https://schema.org',
+          '@type': 'CollectionPage',
+          name: `首页 · ${SITE}`,
+          url: canonical,
+          inLanguage: 'zh-CN',
+          isPartOf: { '@type': 'WebSite', name: SITE, url: SITE_ORIGIN + '/' },
+          breadcrumb: {
+            '@type': 'BreadcrumbList',
+            itemListElement: [
+              { '@type': 'ListItem', position: 1, name: '冰山图', item: SITE_ORIGIN + '/' },
+              { '@type': 'ListItem', position: 2, name: '首页', item: canonical },
+            ],
+          },
+        },
+      }),
+    }
   }
   if (url === '/handbook') {
-    return { html: handbookHtml(), links: baseLinks, head: headFor('/handbook', `手册 · ${SITE}`, '中文兔子洞冰山图站点手册，包括分类与标签的划定标准与相关概念释。') }
+    const canonical = canonicalUrl('/handbook')
+    return {
+      html: handbookHtml(),
+      links: baseLinks,
+      head: headFor('/handbook', `手册 · ${SITE}`, `中文兔子洞冰山图站点手册，完整解释 ${CATEGORY_COUNT} 个分类、${TAG_COUNT} 项标签划定标准与冰山图相关概念、人物和作品索引。`, {
+        jsonLd: {
+          '@context': 'https://schema.org',
+          '@type': 'DefinedTermSet',
+          name: `手册 · ${SITE}`,
+          url: canonical,
+          inLanguage: 'zh-CN',
+          isPartOf: { '@type': 'WebSite', name: SITE, url: SITE_ORIGIN + '/' },
+          breadcrumb: {
+            '@type': 'BreadcrumbList',
+            itemListElement: [
+              { '@type': 'ListItem', position: 1, name: '冰山图', item: SITE_ORIGIN + '/' },
+              { '@type': 'ListItem', position: 2, name: '手册', item: canonical },
+            ],
+          },
+        },
+      }),
+    }
   }
   if (url === '/features') {
     const links = new Set([...baseLinks, ...featureEntries().map((f) => `/features/${f.slug}`)])
-    return { html: featuresHtml(), links, head: headFor('/features', `专题 · ${SITE}`, '专题文章列表：按主题串起冰山图中的相关词条。') }
+    const canonical = canonicalUrl('/features')
+    return {
+      html: featuresHtml(),
+      links,
+      head: headFor('/features', `专题 · ${SITE}`, '中文兔子洞冰山图编辑精选专题，围绕主题串联散落各层的相关词条，深入梳理中文互联网怪谈与隐秘脉络。', {
+        jsonLd: {
+          '@context': 'https://schema.org',
+          '@type': 'CollectionPage',
+          name: `专题 · ${SITE}`,
+          url: canonical,
+          inLanguage: 'zh-CN',
+          isPartOf: { '@type': 'WebSite', name: SITE, url: SITE_ORIGIN + '/' },
+        },
+      }),
+    }
   }
   if (url.startsWith('/features/')) {
     const slug = url.slice('/features/'.length)
     const fm = featureEntries().find((f) => f.slug === slug)?.fm
+    const canonical = canonicalUrl(url)
+    const title = `${fm?.title || '专题'} · ${SITE}`
+    const desc = fm?.description || `中文兔子洞冰山图专题「${fm?.title || slug}」：按主题深度串联并梳理相关中文怪谈、都市传说与档案词条。`
     return {
       html: featureDetailHtml(slug),
       links: baseLinks,
-      head: headFor(url, `${fm?.title || '专题'} · ${SITE}`, fm?.description || `${fm?.title || '专题'}：按主题串起冰山图中的相关词条。`),
+      head: headFor(url, title, desc, {
+        jsonLd: {
+          '@context': 'https://schema.org',
+          '@type': 'Article',
+          headline: fm?.title || slug,
+          description: clampDesc(desc),
+          datePublished: fm?.date || undefined,
+          url: canonical,
+          inLanguage: 'zh-CN',
+          isPartOf: { '@type': 'WebSite', name: SITE, url: SITE_ORIGIN + '/' },
+          breadcrumb: {
+            '@type': 'BreadcrumbList',
+            itemListElement: [
+              { '@type': 'ListItem', position: 1, name: '冰山图', item: SITE_ORIGIN + '/' },
+              { '@type': 'ListItem', position: 2, name: '专题', item: SITE_ORIGIN + '/features/' },
+              { '@type': 'ListItem', position: 3, name: fm?.title || slug, item: canonical },
+            ],
+          },
+        },
+      }),
     }
   }
   if (url.startsWith('/category/')) {
@@ -535,8 +648,13 @@ export async function prerender({ url }: { url: string }) {
     if (!name) return notFoundShell(url, baseLinks)
     const items = itemsOfCategory(name)
     const canonical = canonicalUrl(url)
-    // 每类一句：类名 + 三个代表词条 —— 这是各分类页之间唯一能拉开差异的地方。
-    const desc = `中文兔子洞冰山图中的「${name}」分类。`
+    const repPool = items.filter((it) => Boolean((it.desc || '').trim()))
+    const examples = (repPool.length >= 3 ? repPool : items)
+      .slice(0, 3)
+      .map((it) => sampleTitle(it.title))
+      .filter(Boolean)
+      .join('、')
+    const desc = `中文兔子洞冰山图「${name}」分类共收录 ${items.length} 条词条${examples ? `，涵盖 ${examples} 等` : ''}，提供完整标题、层级标签与档案正文浏览。`
     return {
       html: categoryHtml(name),
       links: baseLinks,
@@ -570,16 +688,114 @@ export async function prerender({ url }: { url: string }) {
     }
   }
   if (url === '/on-this-day') {
-    return { html: onThisDayHtml(), links: baseLinks, head: headFor('/on-this-day', `历史上的今天 · ${SITE}`, '历史上的今天，但是怪奇兔子洞版。') }
+    const canonical = canonicalUrl('/on-this-day')
+    const desc = `历史上的今天（怪奇兔子洞档案版）：共整理 ${OTD_COUNT} 条跨年份奇闻事件、都市传说与互联网旧闻，支持全年月历回溯查阅。`
+    return {
+      html: onThisDayHtml(),
+      links: baseLinks,
+      head: headFor('/on-this-day', `历史上的今天 · ${SITE}`, desc, {
+        jsonLd: {
+          '@context': 'https://schema.org',
+          '@type': 'CollectionPage',
+          name: `历史上的今天 · ${SITE}`,
+          description: clampDesc(desc),
+          url: canonical,
+          inLanguage: 'zh-CN',
+          isPartOf: { '@type': 'WebSite', name: SITE, url: SITE_ORIGIN + '/' },
+          breadcrumb: {
+            '@type': 'BreadcrumbList',
+            itemListElement: [
+              { '@type': 'ListItem', position: 1, name: '冰山图', item: SITE_ORIGIN + '/' },
+              { '@type': 'ListItem', position: 2, name: '历史上的今天', item: canonical },
+            ],
+          },
+        },
+      }),
+    }
   }
   if (url === '/ancient-book') {
-    return { html: ancientBookHtml(), links: baseLinks, head: headFor('/ancient-book', `古籍线装书 · ${SITE}`, '以传统直排版式阅读中文兔子洞冰山图。') }
+    const canonical = canonicalUrl('/ancient-book')
+    const desc = `以传统竖排右起、双栏线装书版式沉浸式阅读 ${TOTAL_ITEMS} 条中文兔子洞冰山图词条，支持按分类或层级分卷翻页查阅。`
+    return {
+      html: ancientBookHtml(),
+      links: baseLinks,
+      head: headFor('/ancient-book', `古籍线装书 · ${SITE}`, desc, {
+        jsonLd: {
+          '@context': 'https://schema.org',
+          '@type': 'WebApplication',
+          name: `古籍线装书 · ${SITE}`,
+          applicationCategory: 'ReferenceApplication',
+          operatingSystem: 'All',
+          url: canonical,
+          description: clampDesc(desc),
+          offers: { '@type': 'Offer', price: '0', priceCurrency: 'CNY' },
+          isPartOf: { '@type': 'WebSite', name: SITE, url: SITE_ORIGIN + '/' },
+          breadcrumb: {
+            '@type': 'BreadcrumbList',
+            itemListElement: [
+              { '@type': 'ListItem', position: 1, name: '冰山图', item: SITE_ORIGIN + '/' },
+              { '@type': 'ListItem', position: 2, name: '古籍线装书', item: canonical },
+            ],
+          },
+        },
+      }),
+    }
   }
   if (url === '/stars') {
-    return { html: starsHtml(), links: baseLinks, head: headFor('/stars', `词条星图 · ${SITE}`, '把全部词条按语义实体摊在一张无限星图上：词条是星，关系是线。') }
+    const canonical = canonicalUrl('/stars')
+    const desc = `将 ${TOTAL_ITEMS} 条中文兔子洞词条依据地名、时间、核心名词与发布平台连结成可自由拖拽缩放的交互星图，直观探索关联脉络。`
+    return {
+      html: starsHtml(),
+      links: baseLinks,
+      head: headFor('/stars', `词条星图 · ${SITE}`, desc, {
+        jsonLd: {
+          '@context': 'https://schema.org',
+          '@type': 'WebApplication',
+          name: `词条星图 · ${SITE}`,
+          applicationCategory: 'ReferenceApplication',
+          operatingSystem: 'All',
+          url: canonical,
+          description: clampDesc(desc),
+          offers: { '@type': 'Offer', price: '0', priceCurrency: 'CNY' },
+          isPartOf: { '@type': 'WebSite', name: SITE, url: SITE_ORIGIN + '/' },
+          breadcrumb: {
+            '@type': 'BreadcrumbList',
+            itemListElement: [
+              { '@type': 'ListItem', position: 1, name: '冰山图', item: SITE_ORIGIN + '/' },
+              { '@type': 'ListItem', position: 2, name: '词条星图', item: canonical },
+            ],
+          },
+        },
+      }),
+    }
   }
   if (url === '/3d') {
-    return { html: threeDHtml(), links: baseLinks, head: headFor('/3d', `3D 冰山 · ${SITE}`, '三维冰山：以3D界面浏览中文兔子洞冰山图。') }
+    const canonical = canonicalUrl('/3d')
+    const desc = `基于 WebGL 三维水下空间构建的 3D 冰山视图，自由潜航并探索分布在 ${TIER_COUNT} 个水深层级中的 ${TOTAL_ITEMS} 条中文怪谈与冷知识词条。`
+    return {
+      html: threeDHtml(),
+      links: baseLinks,
+      head: headFor('/3d', `3D 冰山 · ${SITE}`, desc, {
+        jsonLd: {
+          '@context': 'https://schema.org',
+          '@type': 'WebApplication',
+          name: `3D 冰山 · ${SITE}`,
+          applicationCategory: 'ReferenceApplication',
+          operatingSystem: 'All',
+          url: canonical,
+          description: clampDesc(desc),
+          offers: { '@type': 'Offer', price: '0', priceCurrency: 'CNY' },
+          isPartOf: { '@type': 'WebSite', name: SITE, url: SITE_ORIGIN + '/' },
+          breadcrumb: {
+            '@type': 'BreadcrumbList',
+            itemListElement: [
+              { '@type': 'ListItem', position: 1, name: '冰山图', item: SITE_ORIGIN + '/' },
+              { '@type': 'ListItem', position: 2, name: '3D 冰山', item: canonical },
+            ],
+          },
+        },
+      }),
+    }
   }
   return notFoundShell(url, baseLinks)
 }

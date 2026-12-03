@@ -5,6 +5,8 @@ import { useEventListener } from '@vueuse/core'
 import { useStore } from '@nanostores/vue'
 
 import { formatUnixDate } from '../../lib/data'
+import { toPlainText } from '../../lib/richText'
+import { applySeoMeta, resolveRouteSeo, SITE_NAME } from '../../lib/seo'
 import { useI18n } from '../../lib/useI18n'
 import { FILTER_VISIBLE_KEY } from '../../lib/injectionKeys'
 import { TRAIL_KEY } from '../../lib/iceberg/v2/keys'
@@ -175,6 +177,19 @@ function closeEntry() {
   trailSurface()
   syncUrl()
 }
+
+watch(activeView, (view) => {
+  if (!view) {
+    applySeoMeta(resolveRouteSeo('/'))
+    return
+  }
+  const plain = toPlainText(view.desc || '').trim()
+  applySeoMeta({
+    title: `${view.title} · ${SITE_NAME}`,
+    description: plain || `${view.title}（${view.tier} · ${view.category}），收录于中文兔子洞冰山图档案。`,
+    canonicalPath: '/',
+  })
+})
 
 // ── Tooltip 悬浮卡片控制（桌面 tooltip 模式：200ms 延迟 / 滚动节流 / 移入卡片保活） ──
 const hoverView = ref<EntryView | null>(null)
@@ -489,9 +504,6 @@ onBeforeUnmount(() => {
   window.clearTimeout(randomTipTimer)
   window.removeEventListener('keydown', onGlobalKey)
   document.removeEventListener('open-item-modal', onOpenModalSignal)
-  if (typeof document !== 'undefined') {
-    document.documentElement.removeAttribute('data-motion')
-  }
   if (strataEl) {
     strataEl.removeEventListener('click', onWallClick)
     strataEl.removeEventListener('mouseover', onWallMouseOver)

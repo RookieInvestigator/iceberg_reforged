@@ -2,7 +2,7 @@ import { atom, computed } from 'nanostores'
 import {
   fontSize, floatMode, detailMode, filterMode, immersiveMode, showRandomBtn,
   sortMode, bgMode, favorites, readItems, showReadMark, showTrail, showNewMark,
-  scatterMode, v2DetailSurface, quoteStyle, searchEngine,
+  scatterMode, v2DetailSurface, quoteStyle, searchEngine, reducedMotion,
   applySimpleMode as baseApplySimpleMode, applyStandardMode as baseApplyStandardMode,
   flushPersistedWrites, cancelPersistedWrites, storedAtom,
 } from '../settingsStore'
@@ -17,7 +17,7 @@ import { lang } from '../i18nStore'
 export {
   fontSize, floatMode, detailMode, filterMode, immersiveMode, showRandomBtn,
   sortMode, bgMode, favorites, readItems, showReadMark, showTrail, showNewMark,
-  scatterMode, v2DetailSurface, quoteStyle, searchEngine,
+  scatterMode, v2DetailSurface, quoteStyle, searchEngine, reducedMotion,
   flushPersistedWrites, cancelPersistedWrites,
   activeCategories, activeTags, searchQuery, tagFilterMode, searchMode,
   searchFuzzyMode, hiddenCategories, hiddenTags, specialFilter, favFilter,
@@ -34,7 +34,6 @@ export const colorblindMode = storedAtom<boolean>('iceberg-colorblind-mode', fal
 export const showFavMark = storedAtom<boolean>('iceberg-v3-fav-mark', true)
 export const showEntryTags = storedAtom<boolean>('iceberg-v3-entry-tags', true)
 export const showScrollProgress = storedAtom<boolean>('iceberg-v3-scroll-progress', true)
-export const reducedMotion = storedAtom<boolean>('iceberg-reduced-motion', false)
 
 export function applySimpleMode() {
   baseApplySimpleMode()

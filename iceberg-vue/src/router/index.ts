@@ -1,6 +1,6 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import { redirectGuard } from '../lib/redirectGuard'
-import { canonicalUrl } from '../lib/site'
+import { applySeoMeta, cleanCanonicalPath, resolveRouteSeo } from '../lib/seo'
 
 const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
@@ -63,27 +63,13 @@ if (import.meta.env.DEV) {
 // 非法/空 r 仅清理参数、停留在当前路径，不产生跳转循环。
 router.beforeEach(redirectGuard)
 
-// canonical / og:url 跟随路由，origin 取 lib/site.ts（唯一来源 site.config.json）。
-// 模板不写死这两个标签：构建期预渲染按路由注入，浏览器端不存在时由这里创建。
+// 路由切换时同步页面标题、摘要、OpenGraph、Twitter 卡片、canonical / og:url 与 robots 指令
 router.afterEach((to) => {
-  // A3：?trail= 是会话态（探索轨迹分享），不进 canonical/og:url，避免同一内容多 URL 分权
-  const cleanFullPath = to.fullPath.replace(/([?&])trail=[^&]*&?/, '$1').replace(/[?&]$/, '')
-  const url = canonicalUrl(cleanFullPath)
-  let canonical = document.querySelector<HTMLLinkElement>('link[rel="canonical"]')
-  if (!canonical) {
-    canonical = document.createElement('link')
-    canonical.rel = 'canonical'
-    document.head.appendChild(canonical)
-  }
-  canonical.href = url
-
-  let ogUrl = document.querySelector<HTMLMetaElement>('meta[property="og:url"]')
-  if (!ogUrl) {
-    ogUrl = document.createElement('meta')
-    ogUrl.setAttribute('property', 'og:url')
-    document.head.appendChild(ogUrl)
-  }
-  ogUrl.content = url
+  const seo = resolveRouteSeo(to.path, to.params)
+  applySeoMeta({
+    ...seo,
+    canonicalPath: seo.canonicalPath || cleanCanonicalPath(to.fullPath),
+  })
 })
 
 export default router

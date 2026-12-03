@@ -11,6 +11,7 @@ import {
   readBulletinState,
   shouldShowBanner,
 } from '../../lib/bulletins'
+import '../../lib/motion'
 
 // 首帧加载页（#app-shield）生命周期。
 // 视觉样式全部内联在 index.html（首帧无 JS 也能渲染），这里只负责「何时显示/隐藏」：
@@ -90,7 +91,9 @@ function getShield(): HTMLElement | null {
 function commitHide() {
   if (shieldHidden) return
   shieldHidden = true
-  getShield()?.classList.add('hidden')
+  const el = getShield()
+  el?.classList.add('hidden')
+  el?.classList.remove('is-nav-active')
   scheduleBulletinPopup()
 }
 
@@ -116,7 +119,9 @@ function showShield() {
     // 定时器到点时可能已经就绪（hideShield 会把这个定时器清掉，这里再兜一层）
     if (!shieldHidden) return
     shieldHidden = false
-    getShield()?.classList.remove('hidden')
+    const el = getShield()
+    el?.classList.remove('hidden')
+    el?.classList.add('is-nav-active')
   }, SHIELD_SHOW_DELAY)
 }
 
@@ -153,7 +158,14 @@ router.afterEach(() => {
 onMounted(() => {
   window.scrollTo(0, 0)
   if ('scrollRestoration' in window.history) window.history.scrollRestoration = 'manual'
-  hideShield(SHIELD_FALLBACK_DELAY)
+  const shield = getShield()
+  if (shield?.classList.contains('hidden')) {
+    shieldHidden = true
+    shield.classList.remove('is-nav-active')
+    scheduleBulletinPopup()
+  } else {
+    hideShield(SHIELD_FALLBACK_DELAY)
+  }
   document.addEventListener('vue-ready', onVueReady)
   document.addEventListener('route-ready', onRouteReady)
   window.addEventListener('pageshow', onPageshow)
@@ -195,5 +207,10 @@ onUnmounted(() => {
    带过渡就会出现「页面已画好、遮罩才亮到一半」的中间态（那正是黑屏的观感）。
    过渡写在 .hidden 上，所以只有「盖 → 收」这条边有动画，「收 → 盖」是瞬显。 */
 .app-shield { transition: none; }
-.app-shield.hidden { opacity: 0; pointer-events: none; transition: opacity 0.4s ease-out; }
+.app-shield.hidden {
+  opacity: 0;
+  pointer-events: none;
+  visibility: hidden;
+  transition: opacity 0.4s ease-out, visibility 0s linear 0.4s;
+}
 </style>

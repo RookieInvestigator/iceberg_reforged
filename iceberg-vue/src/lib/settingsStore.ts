@@ -111,6 +111,8 @@ export const v2DetailSurface = storedAtom('iceberg-v2-detail-surface', 'dark');
 export const quoteStyle = storedAtom('iceberg-quote-style', 'corner');
 /** 默认搜索引擎：词条弹窗标题旁的外搜按钮用它拼 URL（百度默认，Google/必应可选） */
 export const searchEngine = storedAtom<SearchEngine>('iceberg-search-engine', 'baidu');
+/** 全局减弱动效开关（与系统 prefers-reduced-motion 并集生效） */
+export const reducedMotion = storedAtom<boolean>('iceberg-reduced-motion', false);
 
 export function applySimpleMode() {
   detailMode.set('tooltip'); filterMode.set('dim'); immersiveMode.set(false); showTrail.set(false);

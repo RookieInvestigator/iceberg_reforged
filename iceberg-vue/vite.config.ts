@@ -10,6 +10,7 @@ import fsp from 'node:fs/promises'
 import path from 'node:path'
 import { createHash } from 'node:crypto'
 import siteConfig from './site.config.json'
+import { categorySlug } from './src/lib/iceberg/categorySlug'
 
 const MAX_APPENDIX_BODY = 2 * 1024 * 1024 // JSON body 大小限制：2MB
 
@@ -62,12 +63,14 @@ export default defineConfig({
           // /ancient-book 与 /3d 同样在列：前者自带古籍样式 chunk，后者 three.js 最重，
           // 缺了它们首屏瀑布优化会被 sitemap 承诺落空）
           const ENTRIES: Array<[html: string, chunkPrefix: string]> = [
-            ['index.html', 'IndexView-'],
+            ['index.html', 'IndexV3View-'],
+            ['legacy/index.html', 'IndexNextView-'],
             ['home/index.html', 'HomeView-'],
             ['handbook/index.html', 'HandbookView-'],
             ['features/index.html', 'FeaturesView-'],
             ['on-this-day/index.html', 'OnThisDayView-'],
-            ['ancient-book/index.html', 'AncientBookView-'],
+            ['ancient-book/index.html', 'AncientBookV2View-'],
+            ['stars/index.html', 'WordsView-'],
             ['3d/index.html', 'Iceberg3DView-'],
           ]
           // /features/:slug 详情页目录（slug 名不固定，按目录扫描）
@@ -125,6 +128,42 @@ export default defineConfig({
       },
     },
     {
+      // SEO/LCP：所有已预渲染出 #app 静态正文的 HTML 文件，构建收尾时直接给 #app-shield 加上 hidden 类，
+      // 保证搜索引擎爬虫（含 JS 渲染）与所有浏览器首帧即见完整正文，不再被加载遮罩挡住。
+      name: 'prerender-unshield',
+      apply: 'build',
+      closeBundle() {
+        if (process.env.VITEST) return
+        try {
+          const dist = path.resolve(__dirname, 'dist')
+          if (!fs.existsSync(dist)) return
+          const walk = (dir: string) => {
+            for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+              const p = path.join(dir, entry.name)
+              if (entry.isDirectory()) {
+                walk(p)
+              } else if (entry.name.endsWith('.html')) {
+                const html = fs.readFileSync(p, 'utf-8')
+                if (
+                  html.includes('<div id="app-shield" class="app-shield"')
+                  && html.includes('<div id="app">')
+                  && !/<div id="app">\s*<\/div>/.test(html)
+                ) {
+                  fs.writeFileSync(
+                    p,
+                    html.replace('<div id="app-shield" class="app-shield"', '<div id="app-shield" class="app-shield hidden"'),
+                  )
+                }
+              }
+            }
+          }
+          walk(dist)
+        } catch (e) {
+          console.warn('[prerender-unshield] skipped:', e)
+        }
+      },
+    },
+    {
       name: 'spa-fallback',
       apply: 'build',
       closeBundle() {
@@ -167,7 +206,8 @@ export default defineConfig({
     },
     {
       // SEO：把 `__SITE_ORIGIN__` 替换成 site.config.json 的域名（index.html 与 public 静态文件同源）；
-      // robots meta 只在 CF Pages 生产构建注入 index,follow + 验证码，其余构建不注入、也不动 sitemap。
+      // 仅 CF Pages 生产主分支注入 index,follow + 验证码，预览分支一律注入 noindex,nofollow + 禁用 robots.txt，
+      // 防止 *.pages.dev 预览地址与权威域名竞争权重。同时在构建产物写出 dist/rss.xml。
       name: 'seo-site-origin',
       apply: 'build',
       transformIndexHtml(html) {
@@ -181,7 +221,18 @@ export default defineConfig({
         if (process.env.VITEST) return withOrigin
         const isDev = process.env.NODE_ENV === 'development' || !!process.env.VITE_DEV_SERVER
         if (isDev) return withOrigin
-        if (!process.env.CF_PAGES_BRANCH) return withOrigin
+        const branch = process.env.CF_PAGES_BRANCH
+        if (!branch) return withOrigin
+        const prodBranch = process.env.CF_PAGES_PRODUCTION_BRANCH
+        const isProdBranch = prodBranch
+          ? branch === prodBranch
+          : branch === 'main' || branch === 'master' || branch === 'production'
+        if (!isProdBranch) {
+          return withOrigin.replace(
+            '</head>',
+            '  <meta name="robots" content="noindex, nofollow" />\n</head>',
+          )
+        }
         const VERIFICATION_CODE = 'vh0DrM7cFOmicWG2VcUwv1vxGhH_pzuq7OxUW3hF584'
         return withOrigin.replace(
           '</head>',
@@ -193,10 +244,23 @@ export default defineConfig({
         const isDev = process.env.NODE_ENV === 'development' || !!process.env.VITE_DEV_SERVER
         if (isDev) return
         // public/ 下的 robots.txt 与 sitemap.xml 是静态文件，不经 HTML 变换 —— 在这里把占位符
-        // 落到 dist（单一来源的最后一环）。本插件只替换占位符，不改写其它内容。
+        // 落到 dist（单一来源的最后一环）。预览分支额外覆盖 robots.txt 禁止抓取。
         try {
           const dist = path.resolve(__dirname, 'dist')
+          const branch = process.env.CF_PAGES_BRANCH
+          const prodBranch = process.env.CF_PAGES_PRODUCTION_BRANCH
+          const isPreviewBranch = Boolean(
+            branch
+            && (prodBranch
+              ? branch !== prodBranch
+              : branch !== 'main' && branch !== 'master' && branch !== 'production'),
+          )
+          if (isPreviewBranch) {
+            fs.writeFileSync(path.join(dist, 'robots.txt'), 'User-agent: *\nDisallow: /\n')
+            console.log(`[seo-site-origin] 预览分支 (${branch})：robots.txt 已禁用索引`)
+          }
           for (const name of ['robots.txt', 'sitemap.xml']) {
+            if (name === 'robots.txt' && isPreviewBranch) continue
             const p = path.join(dist, name)
             if (!fs.existsSync(p)) continue
             const src = fs.readFileSync(p, 'utf-8')
@@ -205,16 +269,86 @@ export default defineConfig({
             console.log(`[seo-site-origin] ${name} 已注入站点域名 ${SITE_ORIGIN}`)
           }
           // version.json：任何部署都能取站点的数据版本，按内容指纹判断是否真有新数据
-          const meta = JSON.parse(fs.readFileSync(path.resolve(__dirname, 'src/data/meta.json'), 'utf-8'))
+          const meta = JSON.parse(fs.readFileSync(path.resolve(__dirname, 'src/data/meta.json'), 'utf-8')) as {
+            generatedAt: number
+            total: number
+            categoryColors?: Record<string, string>
+          }
           fs.writeFileSync(
             path.join(dist, 'version.json'),
             JSON.stringify({ generatedAt: meta.generatedAt, dataHash: DATA_HASH, total: meta.total }) + '\n',
           )
-          console.log(`[seo-site-origin] version.json 已写出（dataHash=${DATA_HASH.slice(0, 12)}…）`)
+          // rss.xml：供 RSS 阅读器与搜索引擎发现核心频道及 15 个分类聚合更新
+          const escXml = (s: string) => s
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&apos;')
+          const pubDate = new Date((Number(meta.generatedAt) || Math.floor(Date.now() / 1000)) * 1000).toUTCString()
+          const rssItems: Array<{ title: string; link: string; desc: string }> = [
+            {
+              title: '中文兔子洞冰山图 · 全站主图',
+              link: `${SITE_ORIGIN}/`,
+              desc: `收录 ${meta.total} 条中文互联网怪谈、都市传说、未解之谜与亚文化冷知识档案。`,
+            },
+            {
+              title: '词条星图 · 语义实体关联星图',
+              link: `${SITE_ORIGIN}/stars/`,
+              desc: `按地名、时间、核心名词与平台串联 ${meta.total} 条词条的可交互星图。`,
+            },
+            {
+              title: '历史上的今天 · 怪奇事件档案',
+              link: `${SITE_ORIGIN}/on-this-day/`,
+              desc: '按日历回溯发生在不同年份同一天的怪奇事件与互联网旧闻。',
+            },
+            {
+              title: '古籍线装书模式',
+              link: `${SITE_ORIGIN}/ancient-book/`,
+              desc: '以传统竖排右起、双栏宣纸版式沉浸阅读中文兔子洞冰山图。',
+            },
+            {
+              title: '站点手册 · 分类与标签标准',
+              link: `${SITE_ORIGIN}/handbook/`,
+              desc: '完整解释冰山图分类、标签划定标准及衍生概念人物索引。',
+            },
+            ...Object.keys(meta.categoryColors || {}).map((cat) => ({
+              title: `分类：${cat}`,
+              link: `${SITE_ORIGIN}/category/${categorySlug(cat)}/`,
+              desc: `中文兔子洞冰山图「${cat}」分类聚合页，收录完整词条标题与档案正文。`,
+            })),
+          ]
+          const rssXml = [
+            '<?xml version="1.0" encoding="UTF-8"?>',
+            '<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">',
+            '  <channel>',
+            '    <title>中文兔子洞冰山图</title>',
+            `    <link>${SITE_ORIGIN}/</link>`,
+            `    <atom:link href="${SITE_ORIGIN}/rss.xml" rel="self" type="application/rss+xml" />`,
+            '    <description>社区共建的中文互联网怪谈、都市传说、未解之谜与冷知识冰山图档案。</description>',
+            '    <language>zh-CN</language>',
+            `    <lastBuildDate>${pubDate}</lastBuildDate>`,
+            ...rssItems.map((it) => [
+              '    <item>',
+              `      <title>${escXml(it.title)}</title>`,
+              `      <link>${escXml(it.link)}</link>`,
+              `      <guid isPermaLink="true">${escXml(it.link)}</guid>`,
+              `      <pubDate>${pubDate}</pubDate>`,
+              `      <description>${escXml(it.desc)}</description>`,
+              '    </item>',
+            ].join('\n')),
+            '  </channel>',
+            '</rss>',
+            '',
+          ].join('\n')
+          fs.writeFileSync(path.join(dist, 'rss.xml'), rssXml, 'utf-8')
+          console.log(`[seo-site-origin] version.json 与 rss.xml 已写出（dataHash=${DATA_HASH.slice(0, 12)}…）`)
           console.log(
-            process.env.CF_PAGES_BRANCH
-              ? '[seo-site-origin] 生产构建（Cloudflare）：index,follow + 验证码'
-              : '[seo-site-origin] 非生产构建：不注入 robots meta（可正常本地预览）',
+            branch
+              ? isPreviewBranch
+                ? `[seo-site-origin] 预览构建（${branch}）：已注入 noindex,nofollow`
+                : `[seo-site-origin] 生产构建（${branch}）：index,follow + 验证码`
+              : '[seo-site-origin] 非 CF 构建：不注入 robots meta（可正常本地预览）',
           )
         } catch (e) {
           console.warn('[seo-site-origin] skipped:', e)
@@ -458,7 +592,7 @@ export default defineConfig({
       prerenderScript: path.resolve(__dirname, 'src/prerender.ts'),
       // 分类聚合页（15 条）由 prerender 的 links 递归发现 —— 首页静态壳里带全套分类内链，
       // 插件会顺着 links 自动生成 /category/<slug>/index.html，这里不必逐条列举。
-      additionalPrerenderRoutes: ['/home', '/handbook', '/features', '/on-this-day', '/ancient-book', '/3d'],
+      additionalPrerenderRoutes: ['/legacy', '/home', '/handbook', '/features', '/on-this-day', '/ancient-book', '/stars', '/3d'],
     }),
     {
       // DEV 工具：Supabase 注册用户总数。

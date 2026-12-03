@@ -63,9 +63,11 @@ wasm---wasm/
 
 # ── 临时目录 / 交付物快照（不入库） ───────────────
 .tmp-*/
+.tmp-*
 /*-review-bundle/
 /*-review-bundle.zip
-/iceberg_reforged.zip
+/iceberg_reforged*.zip
+/iceberg_reforged (1).zip
 
 # ── 系统 ────────────────────────────────────────
 .DS_Store
