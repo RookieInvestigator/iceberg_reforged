@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { resolveFocusComposition } from './cameraFlight'
+import {
+  FOCUS_DISTANCE_MAX,
+  FOCUS_DISTANCE_MIN,
+  FOCUS_DISTANCE_RATIO,
+  resolveFocusComposition,
+  resolveFocusDistance,
+} from './cameraFlight'
 
 describe('resolveFocusComposition', () => {
   it('移动端底部面板遮挡时，目标上移到可见区中心（偏移 = 遮挡高度 / 2）', () => {
@@ -30,5 +36,21 @@ describe('resolveFocusComposition', () => {
 
   it('小遮挡也按一半上移（面板未完全展开时同样生效）', () => {
     expect(resolveFocusComposition(390, 800, 120)).toEqual({ x: 0, y: 60 })
+  })
+})
+
+describe('resolveFocusDistance（世界尺度下的取景距离）', () => {
+  it('随节点基准缩放线性变化，并钳制在 [MIN, MAX]', () => {
+    expect(resolveFocusDistance(1, 1440)).toBeCloseTo(FOCUS_DISTANCE_RATIO, 6)
+    expect(resolveFocusDistance(0.1, 1440)).toBe(FOCUS_DISTANCE_MIN)
+    expect(resolveFocusDistance(99, 1440)).toBe(FOCUS_DISTANCE_MAX)
+    // 节点越大，机位越远（保持同样的画面占比）
+    expect(resolveFocusDistance(1.7, 1440)).toBeGreaterThan(resolveFocusDistance(0.8, 1440))
+  })
+
+  it('窄屏再近一档（竖屏可见区只有画面上方一条）', () => {
+    expect(resolveFocusDistance(1, 390)).toBeCloseTo(FOCUS_DISTANCE_RATIO * 0.75, 6)
+    expect(resolveFocusDistance(1, 640)).toBeCloseTo(FOCUS_DISTANCE_RATIO * 0.75, 6)
+    expect(resolveFocusDistance(1, 641)).toBeCloseTo(FOCUS_DISTANCE_RATIO, 6)
   })
 })

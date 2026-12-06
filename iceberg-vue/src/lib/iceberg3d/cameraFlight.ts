@@ -12,6 +12,13 @@ const DESKTOP_MAX_OFFSET = 76
 /** 窄屏（与 Iceberg3DView 的底部面板断点一致）：不做横向偏移 */
 const NARROW_WIDTH = 640
 
+/** 聚焦机位距离 = 节点基准缩放 × 该比例（节点几何体半径为 1，世界尺度下的取景比例） */
+export const FOCUS_DISTANCE_RATIO = 20
+export const FOCUS_DISTANCE_MIN = 12
+export const FOCUS_DISTANCE_MAX = 46
+/** 竖屏可见区只有画面上方一条，机位再近一档 */
+const NARROW_DISTANCE_FACTOR = 0.75
+
 /** 相机构图偏移：正值 x 让画面内容左移，正值 y 让画面内容上移（setViewOffset 像素语义） */
 export interface FocusComposition {
   x: number
@@ -40,6 +47,12 @@ export function resolveFocusComposition(
   return { x: 0, y: 0 }
 }
 
+/** 聚焦机位距离（纯函数）：随节点尺度缩放，窄屏再近一档 */
+export function resolveFocusDistance(baseScale: number, width: number): number {
+  const base = Math.min(FOCUS_DISTANCE_MAX, Math.max(FOCUS_DISTANCE_MIN, baseScale * FOCUS_DISTANCE_RATIO))
+  return width <= NARROW_WIDTH ? base * NARROW_DISTANCE_FACTOR : base
+}
+
 /** 聚焦态数据：词条 + 世界坐标 + 基准缩放 + 层级色（供 UI/URL 使用） */
 export interface FocusState {
   item: IcebergItem
@@ -51,6 +64,9 @@ export interface FocusState {
 /**
  * 聚焦相机：沿弧线靠近目标，用视锥偏移为详情面板让位（桌面横向、移动端竖直），
  * 并加入方向自适应的克制 Dutch angle。退出时完整恢复水平构图。
+ *
+ * 终值位姿会经过统一相机约束（不穿模 / 不出当前介质），因此跨介质聚焦时
+ * 镜头会停在当前介质一侧、隔着水面看目标，而不是穿到另一种介质里去。
  */
 export class CameraFlight {
   isFocusMode = false
@@ -61,12 +77,28 @@ export class CameraFlight {
   private currentRoll = 0
   private focusRoll = 0
 
+  // 补间过程用到的量全部预分配：onUpdate 每帧零 new
+  private startCamPos = new THREE.Vector3()
+  private endCamPos = new THREE.Vector3()
+  private startTarget = new THREE.Vector3()
+  private endTarget = new THREE.Vector3()
+  private side = new THREE.Vector3()
+  private scratch = new THREE.Vector3()
+  private startOffset = { x: 0, y: 0 }
+  private endOffset = { x: 0, y: 0 }
+  private startRoll = 0
+  private arcRadius = 0
+  private viewWidth = 1
+  private viewHeight = 1
+
   constructor(
     private camera: THREE.PerspectiveCamera,
     private controls: OrbitControls,
     private container: HTMLElement,
     /** 底部详情面板遮挡的高度（像素）；桌面侧边面板返回 0 */
     private getCoveredHeight: () => number = () => 0,
+    /** 统一相机约束（可选）：把终值位姿投影回当前介质的合法区域 */
+    private constrain?: (pos: THREE.Vector3) => void,
   ) {}
 
   /** 当前取景偏移；未启用 view offset 时为 0 */
@@ -81,10 +113,16 @@ export class CameraFlight {
     return resolveFocusComposition(width, height, this.getCoveredHeight())
   }
 
-
   private applyRoll(roll: number) {
     this.currentRoll = roll
     if (Math.abs(roll) > 0.00001) this.camera.rotateZ(roll)
+  }
+
+  private measure(): { width: number; height: number } {
+    const rect = this.container.getBoundingClientRect()
+    this.viewWidth = Math.max(1, rect.width)
+    this.viewHeight = Math.max(1, rect.height)
+    return rect
   }
 
   /** 聚焦：从任意位置沿弧线飞入目标。 */
@@ -96,31 +134,37 @@ export class CameraFlight {
     this.isFocusMode = true
     this.controls.enabled = false
 
-    const targetPos = target.worldPos.clone()
-    const startCamPos = this.camera.position.clone()
-    const startTarget = this.controls.target.clone()
+    this.endTarget.copy(target.worldPos)
+    this.startCamPos.copy(this.camera.position)
+    this.startTarget.copy(this.controls.target)
     const startOffset = this.currentOffset()
-    const startRoll = this.currentRoll
+    this.startOffset.x = startOffset.x
+    this.startOffset.y = startOffset.y
+    this.startRoll = this.currentRoll
+
+    const { width, height } = this.measure()
+    const distance = resolveFocusDistance(target.baseScale, width)
 
     // 从冰山外侧观察目标，并略微抬高机位以保留空间纵深。
-    const dirFromCenter = targetPos.clone().normalize()
-    if (dirFromCenter.lengthSq() === 0) dirFromCenter.set(0, 0, 1)
-    // 竖屏可见区只有画面上方一条，机位再近一档，碎片才读得清（横向无此问题）
-    const distance = this.container.getBoundingClientRect().width <= NARROW_WIDTH ? 2.6 : 3.5
-    const endCamPos = targetPos.clone().add(dirFromCenter.multiplyScalar(distance))
-    endCamPos.y += 1.0
+    this.scratch.copy(this.endTarget)
+    if (this.scratch.lengthSq() === 0) this.scratch.set(0, 0, 1)
+    this.scratch.normalize()
+    this.endCamPos.copy(this.endTarget).addScaledVector(this.scratch, distance)
+    this.endCamPos.y += distance * 0.28
+    this.constrain?.(this.endCamPos)
 
-    const { width, height } = this.container.getBoundingClientRect()
     const endOffset = this.resolveComposition(width, height)
-    const rollDirection = targetPos.x >= 0 ? -1 : 1
+    this.endOffset.x = endOffset.x
+    this.endOffset.y = endOffset.y
+    const rollDirection = this.endTarget.x >= 0 ? -1 : 1
     this.focusRoll = THREE.MathUtils.degToRad(5.2) * rollDirection
 
     // 非直线飞入：横向弧线和轻微抬升让镜头靠近过程更自然。
-    const dir = new THREE.Vector3().subVectors(endCamPos, startCamPos)
-    const side = new THREE.Vector3()
-      .crossVectors(dir.clone().normalize(), new THREE.Vector3(0, 1, 0))
-      .normalize()
-    const arcRadius = dir.length() * 0.18
+    this.scratch.subVectors(this.endCamPos, this.startCamPos)
+    const dirLength = this.scratch.length()
+    if (dirLength > 1e-4) this.scratch.multiplyScalar(1 / dirLength)
+    this.side.crossVectors(this.scratch, THREE.Object3D.DEFAULT_UP).normalize()
+    this.arcRadius = dirLength * 0.18
 
     killTweensOf(this.tweenObj)
     this.tweenObj.p = 0
@@ -131,21 +175,20 @@ export class CameraFlight {
       onUpdate: () => {
         const p = this.tweenObj.p
         const easedRoll = THREE.MathUtils.smoothstep(p, 0.18, 1)
-        const camPos = new THREE.Vector3().lerpVectors(startCamPos, endCamPos, p)
         const arc = Math.sin(p * Math.PI)
-        camPos.add(side.clone().multiplyScalar(arc * arcRadius))
-        camPos.y += arc * arcRadius * 0.45
-        this.camera.position.copy(camPos)
-        this.controls.target.lerpVectors(startTarget, targetPos, p)
+        this.camera.position.lerpVectors(this.startCamPos, this.endCamPos, p)
+        this.camera.position.addScaledVector(this.side, arc * this.arcRadius)
+        this.camera.position.y += arc * this.arcRadius * 0.45
+        this.controls.target.lerpVectors(this.startTarget, this.endTarget, p)
         this.camera.lookAt(this.controls.target)
-        this.applyRoll(THREE.MathUtils.lerp(startRoll, this.focusRoll, easedRoll))
+        this.applyRoll(THREE.MathUtils.lerp(this.startRoll, this.focusRoll, easedRoll))
         this.camera.setViewOffset(
-          width,
-          height,
-          THREE.MathUtils.lerp(startOffset.x, endOffset.x, p),
-          THREE.MathUtils.lerp(startOffset.y, endOffset.y, p),
-          width,
-          height,
+          this.viewWidth,
+          this.viewHeight,
+          THREE.MathUtils.lerp(this.startOffset.x, this.endOffset.x, p),
+          THREE.MathUtils.lerp(this.startOffset.y, this.endOffset.y, p),
+          this.viewWidth,
+          this.viewHeight,
         )
       },
       onComplete: () => {
@@ -162,13 +205,16 @@ export class CameraFlight {
     this.isFocusMode = false
     this.controls.enabled = false
 
-    const startCamPos = this.camera.position.clone()
-    const startTarget = this.controls.target.clone()
+    this.startCamPos.copy(this.camera.position)
+    this.startTarget.copy(this.controls.target)
     const startOffset = this.currentOffset()
-    const startRoll = this.currentRoll
-    const endCamPos = this.preFocusCamPos.clone()
-    const endTarget = this.preFocusTarget.clone()
-    const { width, height } = this.container.getBoundingClientRect()
+    this.startOffset.x = startOffset.x
+    this.startOffset.y = startOffset.y
+    this.startRoll = this.currentRoll
+    this.endCamPos.copy(this.preFocusCamPos)
+    this.endTarget.copy(this.preFocusTarget)
+    this.constrain?.(this.endCamPos)
+    this.measure()
 
     killTweensOf(this.tweenObj)
     this.tweenObj.p = 0
@@ -178,17 +224,17 @@ export class CameraFlight {
       ease: 'power3.inOut',
       onUpdate: () => {
         const p = this.tweenObj.p
-        this.camera.position.lerpVectors(startCamPos, endCamPos, p)
-        this.controls.target.lerpVectors(startTarget, endTarget, p)
+        this.camera.position.lerpVectors(this.startCamPos, this.endCamPos, p)
+        this.controls.target.lerpVectors(this.startTarget, this.endTarget, p)
         this.camera.lookAt(this.controls.target)
-        this.applyRoll(THREE.MathUtils.lerp(startRoll, 0, p))
+        this.applyRoll(THREE.MathUtils.lerp(this.startRoll, 0, p))
         this.camera.setViewOffset(
-          width,
-          height,
-          startOffset.x * (1 - p),
-          startOffset.y * (1 - p),
-          width,
-          height,
+          this.viewWidth,
+          this.viewHeight,
+          this.startOffset.x * (1 - p),
+          this.startOffset.y * (1 - p),
+          this.viewWidth,
+          this.viewHeight,
         )
       },
       onComplete: () => {

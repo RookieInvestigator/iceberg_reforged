@@ -34,6 +34,22 @@ const localAxes = [
   new THREE.Vector3(0, 0, 1),
 ]
 
+/**
+ * 射线候选集合按 InstancedMesh 复用（每次调用只 clear，不重新分配 Map / Set），
+ * 避免 hover（20Hz）在渲染循环里持续产生垃圾。
+ */
+const candidateCache = new Map<THREE.InstancedMesh, Set<number>>()
+const intersections: THREE.Intersection[] = []
+
+function candidatesFor(mesh: THREE.InstancedMesh): Set<number> {
+  let ids = candidateCache.get(mesh)
+  if (!ids) {
+    ids = new Set<number>()
+    candidateCache.set(mesh, ids)
+  }
+  return ids
+}
+
 function toScreenX(ndcX: number, width: number) {
   return (ndcX * 0.5 + 0.5) * width
 }
@@ -56,12 +72,12 @@ export function pickInstance(
   rect: { width: number; height: number },
   coarsePointer = false,
 ): PickHit | null {
-  const raycastCandidates = new Map<THREE.InstancedMesh, Set<number>>()
-  const intersections: THREE.Intersection[] = []
   raycaster.setFromCamera(mouseNdc, camera)
 
   for (const ring of rings) {
     ring.group.updateWorldMatrix(true, true)
+    const ids = candidatesFor(ring.hitMesh)
+    ids.clear()
     for (const mesh of ring.visibleMeshes) {
       intersections.length = 0
       raycaster.intersectObject(mesh, false, intersections)
@@ -70,11 +86,6 @@ export function pickInstance(
         if (intersection.instanceId === undefined) continue
         const id = ring.visibleItemIds[geometryIndex]?.[intersection.instanceId]
         if (id === undefined || id >= ring.items.length) continue
-        let ids = raycastCandidates.get(ring.hitMesh)
-        if (!ids) {
-          ids = new Set<number>()
-          raycastCandidates.set(ring.hitMesh, ids)
-        }
         ids.add(id)
       }
     }
@@ -140,7 +151,7 @@ export function pickInstance(
 
       const projectedRadius = centerDistance > 1e-4 ? Math.sqrt(supportSq) : maxAxisRadius
       const hitRadius = Math.max(projectedRadius + padding, coarsePointer ? 16 : 8)
-      const hasRaycastHit = raycastCandidates.get(ring.hitMesh)?.has(id) ?? false
+      const hasRaycastHit = candidateCache.get(ring.hitMesh)?.has(id) ?? false
       const hasProjectedHit = centerDistance <= hitRadius
       if (!hasRaycastHit && !hasProjectedHit) continue
 

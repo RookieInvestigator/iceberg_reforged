@@ -1,6 +1,16 @@
 <script setup lang="ts">
-import { computed, ref, watch, onMounted, onUnmounted, onActivated, onDeactivated } from 'vue'
-import { ArrowLeft, Compass, ExternalLink, Radar, Waves } from '@lucide/vue'
+/**
+ * 3D 冰山 / 潜航 —— 界面层。
+ *
+ * 3D 核心（lib/iceberg3d）是「同一座冰山，两种介质」：cruise 与 dive 共用同一场景 / 相机 /
+ * 后处理链，setMode() 只是让相机穿过水面。这里只负责浮在画布上的界面：
+ *   左上 返回 + 标题 · 顶部居中 模式分段控件 · 右上 声呐 / 随机词条 / 快捷键提示 ·
+ *   左下 仪表簇（罗盘 + 层级阶梯 + 深度 / 航速） · 右下 聚焦词条卡（移动端为底部抽屉）·
+ *   潜航 + 触屏时的触控板。
+ * 颜色 / 字号 / 圆角 / 间距 / 时长全部来自 lib/iceberg3d/theme.ts（cssVars() → --berg-*）。
+ */
+import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from 'vue'
+import { ArrowLeft } from '@lucide/vue'
 import { useRoute, useRouter } from 'vue-router'
 import type { QuoteStyle } from '../lib/data'
 import {
@@ -14,10 +24,17 @@ import {
   loadWallIndex,
 } from '../lib/dataLoader'
 import { Iceberg3DEngine, type DiveHud, type FocusState, type Iceberg3DMode } from '../lib/iceberg3d/engine'
+import { cssVars } from '../lib/iceberg3d/theme'
+import { tierDisplayName } from '../lib/iceberg/tierDisplay'
 import { quoteStyle } from '../lib/settingsStore'
-import RichText from '../components/ui/RichText.vue'
 import { useI18n } from '../lib/useI18n'
 import { reportError } from '../lib/report'
+import BergFocusCard from '../components/iceberg3d/BergFocusCard.vue'
+import BergGaugeCluster from '../components/iceberg3d/BergGaugeCluster.vue'
+import BergModeSwitch from '../components/iceberg3d/BergModeSwitch.vue'
+import BergTopActions from '../components/iceberg3d/BergTopActions.vue'
+import BergTouchPad from '../components/iceberg3d/BergTouchPad.vue'
+import '../components/iceberg3d/berg-hud.css'
 
 const { t } = useI18n()
 const route = useRoute()
@@ -25,27 +42,37 @@ const router = useRouter()
 const QUERY_KEY = 'item'
 const MODE_KEY = 'mode'
 
+/** theme.ts 是唯一设计真源：根元素一次性注入 --berg-*，样式里只写 var(--berg-*) */
+const themeVars = cssVars()
+
 const containerRef = ref<HTMLDivElement>()
 const isLoading = ref(true)
 const webglUnavailable = ref(false)
 const selectedEntry = ref<FocusState | null>(null)
 const mode = ref<Iceberg3DMode>(route.query[MODE_KEY] === 'dive' ? 'dive' : 'cruise')
 const tierOrder = ref<string[]>([])
+/** 引擎是否已上报过仪表读数（cruise 下引擎只在聚焦 / 切模式时上报） */
+const hasHud = ref(false)
+const canvasFocused = ref(false)
 const diveHud = ref<DiveHud>({
-  depthM: 36,
+  depthM: 0,
   tierIndex: 0,
   speedKn: 0,
   sonarTitle: null,
   sonarDistM: null,
+  underwater: mode.value === 'dive' ? 1 : 0,
+  headingDeg: 0,
+  lockedId: null,
 })
 
 let engine: Iceberg3DEngine | null = null
 let disposed = false
+/** keep-alive 失活期间不恢复渲染循环 */
+let wantPaused = false
+let listenersBound = false
 const itemTierMap = new Map<string, number>()
 let itemLookup = new Map<string, { desc: string; link: string }>()
 let idAliases: Record<string, string> = {}
-
-const diveTierLabel = computed(() => tierOrder.value[diveHud.value.tierIndex] || '')
 
 const selectedHydrating = computed(() => {
   getShardLoadTick()
@@ -56,12 +83,20 @@ const selectedHydrating = computed(() => {
   return !isTierShardLoaded(tierIndex) && isTierShardLoading(tierIndex)
 })
 
+const selectedTierLabel = computed(() => {
+  const id = selectedEntry.value?.item.id
+  const tierIndex = id ? itemTierMap.get(id) : undefined
+  if (tierIndex === undefined) return ''
+  return tierDisplayName(tierOrder.value[tierIndex] || '')
+})
+
 // ── 移动端细节 ──
 const HINT_KEY = 'iceberg3d-touch-hint-seen'
 const showTouchHint = ref(false)
 let hintTimer = 0
 const isCoarsePointer = () =>
   typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches
+const isCoarse = ref(false)
 
 function dismissTouchHint() {
   window.clearTimeout(hintTimer)
@@ -74,29 +109,6 @@ function initTouchHint() {
   try { if (localStorage.getItem(HINT_KEY)) return } catch {}
   showTouchHint.value = true
   hintTimer = window.setTimeout(dismissTouchHint, 5200)
-}
-
-const sheetDrag = ref(0)
-let grabStartY = 0
-const isBottomSheet = () =>
-  typeof window.matchMedia === 'function' && window.matchMedia('(max-width: 640px)').matches
-
-function onGrabStart(e: TouchEvent) {
-  if (!isBottomSheet()) return
-  grabStartY = e.touches[0]?.clientY ?? 0
-  sheetDrag.value = 0
-}
-function onGrabMove(e: TouchEvent) {
-  if (!grabStartY) return
-  const dy = (e.touches[0]?.clientY ?? 0) - grabStartY
-  sheetDrag.value = Math.max(0, dy)
-}
-function onGrabEnd() {
-  if (!grabStartY) return
-  const shouldClose = sheetDrag.value > 72
-  grabStartY = 0
-  sheetDrag.value = 0
-  if (shouldClose) engine?.focusById(null)
 }
 
 function resolveId(rawId: string | null): string | null {
@@ -146,7 +158,7 @@ function syncUrl(focus: FocusState | null) {
 function switchMode(next: Iceberg3DMode) {
   if (mode.value === next) return
   mode.value = next
-  heldKeys.clear()
+  releaseAll()
   engine?.setMode(next)
   const query = { ...route.query }
   if (next === 'dive') query[MODE_KEY] = 'dive'
@@ -160,7 +172,7 @@ watch(
     const next: Iceberg3DMode = rawMode === 'dive' ? 'dive' : 'cruise'
     if (next !== mode.value) {
       mode.value = next
-      heldKeys.clear()
+      releaseAll()
       engine?.setMode(next)
     }
   },
@@ -175,7 +187,13 @@ watch(
   },
 )
 
-// ── 深潜键盘 + 触控操控 ──
+// ── 潜航键盘操控：只在画布容器持有焦点时接管 ──
+/** 不在 window 上 preventDefault：容器失焦时方向键 / 空格照常归页面与读屏 */
+const DIVE_KEYS = new Set([
+  'KeyW', 'KeyA', 'KeyS', 'KeyD',
+  'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
+  'Space', 'ShiftLeft', 'ShiftRight',
+])
 const heldKeys = new Set<string>()
 
 function syncKeysToDive() {
@@ -192,47 +210,56 @@ function syncKeysToDive() {
   engine.setDiveInput({ thrust, yaw, vertical })
 }
 
-function onKeyDown(e: KeyboardEvent) {
-  if (mode.value !== 'dive') {
-    if (e.key === 'Escape' && selectedEntry.value) {
-      e.preventDefault()
-      engine?.focusById(null)
-    }
-    return
-  }
-  const tag = (e.target as HTMLElement | null)?.tagName
-  if (tag === 'INPUT' || tag === 'TEXTAREA') return
-
-  if (e.code === 'Escape' && selectedEntry.value) {
-    e.preventDefault()
-    engine?.focusById(null)
-    return
-  }
-  if (e.code === 'Enter' && !selectedEntry.value) {
-    if (engine?.openSonar()) e.preventDefault()
-    return
-  }
-  if (
-    e.code === 'KeyW' || e.code === 'KeyA' || e.code === 'KeyS' || e.code === 'KeyD' ||
-    e.code === 'ArrowUp' || e.code === 'ArrowDown' || e.code === 'ArrowLeft' || e.code === 'ArrowRight' ||
-    e.code === 'Space' || e.code === 'ShiftLeft' || e.code === 'ShiftRight'
-  ) {
-    if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault()
-    heldKeys.add(e.code)
-    syncKeysToDive()
-  }
+function releaseAll() {
+  if (heldKeys.size > 0) heldKeys.clear()
+  engine?.clearDiveInput()
 }
 
-function onKeyUp(e: KeyboardEvent) {
-  if (heldKeys.delete(e.code)) {
-    syncKeysToDive()
+function onCanvasKeyDown(e: KeyboardEvent) {
+  if (mode.value !== 'dive') return
+  // 浏览器 / 读屏快捷键一律不碰
+  if (e.ctrlKey || e.metaKey || e.altKey) return
+  if (e.code === 'Enter') {
+    if (!selectedEntry.value && engine?.openSonar()) e.preventDefault()
+    return
   }
+  if (!DIVE_KEYS.has(e.code)) return
+  e.preventDefault()
+  heldKeys.add(e.code)
+  syncKeysToDive()
+}
+
+function onCanvasKeyUp(e: KeyboardEvent) {
+  if (heldKeys.delete(e.code)) syncKeysToDive()
+}
+
+function onCanvasBlur() {
+  canvasFocused.value = false
+  releaseAll()
+}
+
+/** 指针点画布时把焦点交给容器（OrbitControls 不抢焦点，但不同内核行为不一致，这里显式兜底） */
+function focusCanvas() {
+  containerRef.value?.focus({ preventScroll: true })
+}
+
+/** Esc 关闭词条卡：挂在页面根上（只在焦点位于本页内时生效，不吞全局按键） */
+function onRootKeydown(e: KeyboardEvent) {
+  if (e.key !== 'Escape' || !selectedEntry.value) return
+  e.preventDefault()
+  engine?.focusById(null)
 }
 
 function onWindowBlur() {
-  if (heldKeys.size > 0) {
-    heldKeys.clear()
-    engine?.clearDiveInput()
+  releaseAll()
+}
+
+function onVisibilityChange() {
+  if (document.hidden) {
+    releaseAll()
+    engine?.pause()
+  } else if (!wantPaused) {
+    engine?.resume()
   }
 }
 
@@ -241,9 +268,44 @@ function setTouchInput(axis: 'thrust' | 'yaw' | 'vertical', value: number) {
   engine.setDiveInput({ [axis]: value })
 }
 
+function openSonar() {
+  engine?.openSonar()
+}
+
+function closeFocus() {
+  engine?.focusById(null)
+}
+
+function pickRandom() {
+  if (!engine) return
+  const ids = [...itemLookup.keys()]
+  if (!ids.length) return
+  const current = selectedEntry.value?.item.id
+  const pool = current ? ids.filter((id) => id !== current) : ids
+  engine.focusById(pool[Math.floor(Math.random() * pool.length)])
+}
+
+// ── 生命周期：监听只绑一次，keep-alive 失活即解绑 ──
+function bindListeners() {
+  if (listenersBound) return
+  listenersBound = true
+  document.addEventListener('visibilitychange', onVisibilityChange)
+  window.addEventListener('blur', onWindowBlur)
+}
+
+function unbindListeners() {
+  if (!listenersBound) return
+  listenersBound = false
+  document.removeEventListener('visibilitychange', onVisibilityChange)
+  window.removeEventListener('blur', onWindowBlur)
+}
+
 onMounted(async () => {
   const container = containerRef.value
   if (!container) return
+
+  bindListeners()
+  isCoarse.value = isCoarsePointer()
 
   if (!Iceberg3DEngine.supportsWebGL2()) {
     webglUnavailable.value = true
@@ -276,6 +338,7 @@ onMounted(async () => {
         if (focus) void hydrateFocusedItem(focus.item.id)
       },
       onDiveHud: (hud) => {
+        hasHud.value = true
         diveHud.value = hud
       },
       onReady: () => {
@@ -294,6 +357,7 @@ onMounted(async () => {
 
     const initial = resolveId(typeof route.query[QUERY_KEY] === 'string' ? route.query[QUERY_KEY] : null)
     if (initial) engine.focusById(initial)
+    if (wantPaused) engine.pause()
   } catch (err) {
     reportError('iceberg3d', err, { phase: 'load-index' })
     isLoading.value = false
@@ -303,594 +367,263 @@ onMounted(async () => {
 
 watch(selectedEntry, (entry) => { if (entry) dismissTouchHint() })
 
-onActivated(() => engine?.resume())
+onActivated(() => {
+  wantPaused = false
+  bindListeners()
+  engine?.resume()
+})
+
 onDeactivated(() => {
-  heldKeys.clear()
-  engine?.clearDiveInput()
+  wantPaused = true
+  releaseAll()
+  unbindListeners()
   engine?.pause()
 })
 
-function onVisibilityChange() {
-  if (document.hidden) {
-    heldKeys.clear()
-    engine?.clearDiveInput()
-    engine?.pause()
-  } else {
-    engine?.resume()
-  }
-}
-
-onMounted(() => {
-  document.addEventListener('visibilitychange', onVisibilityChange)
-  window.addEventListener('keydown', onKeyDown)
-  window.addEventListener('keyup', onKeyUp)
-  window.addEventListener('blur', onWindowBlur)
-})
-onUnmounted(() => {
+onBeforeUnmount(() => {
   disposed = true
   window.clearTimeout(hintTimer)
-  document.removeEventListener('visibilitychange', onVisibilityChange)
-  window.removeEventListener('keydown', onKeyDown)
-  window.removeEventListener('keyup', onKeyUp)
-  window.removeEventListener('blur', onWindowBlur)
+  unbindListeners()
   engine?.dispose()
   engine = null
 })
 </script>
 
 <template>
-  <div class="iceberg-3d-page" :class="{ 'is-dive': mode === 'dive' }">
-    <h1 class="sr-only">{{ t('nav3d') }}</h1>
+  <div
+    class="berg-page"
+    :class="[mode === 'dive' ? 'is-dive' : 'is-cruise', { 'is-focused': !!selectedEntry }]"
+    :style="themeVars"
+    @keydown="onRootKeydown"
+  >
+    <h1 class="berg-sr-only">{{ t('homeCta2Title') }}</h1>
 
-    <div v-if="isLoading" class="scene-loading">
-      <div class="scene-loading-spinner"></div>
-      <p>{{ t('loading3d') }}</p>
+    <div v-if="isLoading" class="berg-status" role="status" aria-live="polite">
+      <span class="berg-spinner" aria-hidden="true"></span>
+      <span>{{ t('loading3d') }}</span>
     </div>
-    <div v-else-if="webglUnavailable" class="scene-error">
-      <p>{{ t('webglUnsupported') }}</p>
+    <div v-else-if="webglUnavailable" class="berg-status" role="alert">
+      <span>{{ t('webglUnsupported') }}</span>
+      <router-link to="/home" class="berg-btn">{{ t('backToHome') }}</router-link>
     </div>
 
-    <div class="scene-sky" aria-hidden="true">
-      <span class="scene-sky-layer"></span>
-      <span class="scene-sky-overlay"></span>
-    </div>
+    <!-- 画布容器：可聚焦，持有焦点时才接管潜航键盘 -->
+    <div
+      ref="containerRef"
+      class="berg-canvas"
+      tabindex="0"
+      role="application"
+      :aria-label="t('homeCta2Title')"
+      :aria-describedby="mode === 'dive' ? 'berg-canvas-hint' : undefined"
+      @pointerdown="focusCanvas"
+      @focus="canvasFocused = true"
+      @blur="onCanvasBlur"
+      @keydown="onCanvasKeyDown"
+      @keyup="onCanvasKeyUp"
+    ></div>
 
-    <div ref="containerRef" class="canvas-container" role="img" :aria-label="t('nav3d') + ' · ICEBERG'"></div>
-
-    <div v-if="mode === 'cruise'" class="scene-atmosphere" aria-hidden="true"></div>
-
-    <div class="scene-ui" :class="{ 'hidden': !!selectedEntry }">
-      <router-link to="/home" class="back-btn">
-        <ArrowLeft :size="16" :stroke-width="2" />
-        <span>{{ t('backToHome') }}</span>
-      </router-link>
-
-      <div class="scene-controls-right">
-        <div class="mode-switch" role="group" :aria-label="t('nav3d')">
-          <button
-            type="button"
-            class="mode-btn"
-            :class="{ 'is-active': mode === 'cruise' }"
-            :aria-pressed="mode === 'cruise'"
-            @click="switchMode('cruise')"
-          >
-            <Compass :size="14" :stroke-width="1.9" />
-            <span>{{ t('modeCruise') }}</span>
-          </button>
-          <button
-            type="button"
-            class="mode-btn"
-            :class="{ 'is-active': mode === 'dive' }"
-            :aria-pressed="mode === 'dive'"
-            @click="switchMode('dive')"
-          >
-            <Waves :size="14" :stroke-width="1.9" />
-            <span>{{ t('modeDive') }}</span>
-          </button>
-        </div>
-
-        <div class="scene-brand" aria-hidden="true">
-          <span>{{ t('nav3d') }} · ICEBERG</span>
-        </div>
+    <header class="berg-topbar">
+      <div class="berg-topbar-left">
+        <router-link to="/home" class="berg-btn">
+          <ArrowLeft :size="14" :stroke-width="2" aria-hidden="true" />
+          <span>{{ t('backToHome') }}</span>
+        </router-link>
+        <span class="berg-title">{{ t('homeCta2Title') }}</span>
       </div>
+
+      <BergModeSwitch class="berg-topbar-center" :mode="mode" @change="switchMode" />
+
+      <BergTopActions
+        class="berg-topbar-right"
+        :mode="mode"
+        :hud="diveHud"
+        :canvas-focused="canvasFocused"
+        :show-keys="!isCoarse"
+        @sonar="openSonar"
+        @random="pickRandom"
+      />
+    </header>
+
+    <p v-if="mode === 'dive'" id="berg-canvas-hint" class="berg-sr-only">{{ t('diveHint') }}</p>
+
+    <BergGaugeCluster
+      v-if="!isLoading && !webglUnavailable"
+      :mode="mode"
+      :hud="diveHud"
+      :tier-order="tierOrder"
+      :known="hasHud"
+    />
+
+    <BergTouchPad
+      v-if="mode === 'dive' && !isLoading && !webglUnavailable && !selectedEntry"
+      @axis="setTouchInput"
+    />
+
+    <div v-if="showTouchHint && mode === 'cruise'" class="berg-hint berg-frame berg-label" aria-hidden="true">
+      {{ t('touch3dHint') }}
     </div>
 
-    <!-- 深潜 HUD：深度 / 层级 / 航速 / 声呐最近接触目标 -->
-    <div v-if="mode === 'dive' && !isLoading && !webglUnavailable && !selectedEntry" class="dive-hud">
-      <div class="dive-telemetry tabular-nums">
-        <span class="dive-depth">-{{ diveHud.depthM }}m</span>
-        <span v-if="diveTierLabel" class="dive-sep" aria-hidden="true">·</span>
-        <span v-if="diveTierLabel" class="dive-tier">{{ diveTierLabel }}</span>
-        <span class="dive-sep" aria-hidden="true">·</span>
-        <span class="dive-speed">{{ diveHud.speedKn }} kn</span>
-      </div>
-      <button
-        type="button"
-        class="dive-sonar-btn"
-        :disabled="!diveHud.sonarTitle"
-        @click="engine?.openSonar()"
-      >
-        <Radar :size="14" :stroke-width="1.9" />
-        <span v-if="diveHud.sonarTitle" class="dive-sonar-title">{{ diveHud.sonarTitle }}</span>
-        <span v-else>{{ t('diveNoSonar') }}</span>
-        <span v-if="diveHud.sonarDistM !== null" class="dive-sonar-dist tabular-nums">{{ diveHud.sonarDistM }}m</span>
-      </button>
-    </div>
-
-    <!-- 深潜移动端触控按钮（粗指针或窄屏显示） -->
-    <div v-if="mode === 'dive' && !isLoading && !webglUnavailable && !selectedEntry" class="dive-touch-pad" aria-hidden="true">
-      <div class="dive-pad-cluster">
-        <button
-          type="button"
-          class="dive-pad-btn"
-          @pointerdown.prevent="setTouchInput('yaw', -1)"
-          @pointerup="setTouchInput('yaw', 0)"
-          @pointerleave="setTouchInput('yaw', 0)"
-          @pointercancel="setTouchInput('yaw', 0)"
-        >◀</button>
-        <div class="dive-pad-col">
-          <button
-            type="button"
-            class="dive-pad-btn"
-            @pointerdown.prevent="setTouchInput('thrust', 1)"
-            @pointerup="setTouchInput('thrust', 0)"
-            @pointerleave="setTouchInput('thrust', 0)"
-            @pointercancel="setTouchInput('thrust', 0)"
-          >▲</button>
-          <button
-            type="button"
-            class="dive-pad-btn"
-            @pointerdown.prevent="setTouchInput('thrust', -1)"
-            @pointerup="setTouchInput('thrust', 0)"
-            @pointerleave="setTouchInput('thrust', 0)"
-            @pointercancel="setTouchInput('thrust', 0)"
-          >▼</button>
-        </div>
-        <button
-          type="button"
-          class="dive-pad-btn"
-          @pointerdown.prevent="setTouchInput('yaw', 1)"
-          @pointerup="setTouchInput('yaw', 0)"
-          @pointerleave="setTouchInput('yaw', 0)"
-          @pointercancel="setTouchInput('yaw', 0)"
-        >▶</button>
-      </div>
-      <div class="dive-pad-col">
-        <button
-          type="button"
-          class="dive-pad-btn"
-          @pointerdown.prevent="setTouchInput('vertical', 1)"
-          @pointerup="setTouchInput('vertical', 0)"
-          @pointerleave="setTouchInput('vertical', 0)"
-          @pointercancel="setTouchInput('vertical', 0)"
-        >↑</button>
-        <button
-          type="button"
-          class="dive-pad-btn"
-          @pointerdown.prevent="setTouchInput('vertical', -1)"
-          @pointerup="setTouchInput('vertical', 0)"
-          @pointerleave="setTouchInput('vertical', 0)"
-          @pointercancel="setTouchInput('vertical', 0)"
-        >↓</button>
-      </div>
-    </div>
-
-    <div v-if="mode === 'dive' && !isLoading && !webglUnavailable && !selectedEntry" class="dive-hint-bar" aria-hidden="true">
-      {{ t('diveHint') }}
-    </div>
-
-    <div v-if="showTouchHint && mode === 'cruise'" class="touch-hint" aria-hidden="true">{{ t('touch3dHint') }}</div>
-
-    <aside
-      class="detail-panel"
-      :class="{ 'open': !!selectedEntry }"
-      :style="sheetDrag ? { transition: 'none', transform: `translateY(${sheetDrag}px)` } : undefined"
-    >
-      <div
-        class="panel-grabber"
-        aria-hidden="true"
-        @touchstart.passive="onGrabStart"
-        @touchmove.passive="onGrabMove"
-        @touchend="onGrabEnd"
-        @touchcancel="onGrabEnd"
-      ><span></span></div>
-      <transition name="panel-switch" mode="out-in">
-        <div class="panel-inner" v-if="selectedEntry" :key="selectedEntry.item.id || selectedEntry.item.title">
-
-          <div class="panel-top">
-            <span
-              class="cat-badge"
-              :style="{ color: '#' + selectedEntry.tierColor.toString(16).padStart(6, '0'), borderColor: '#' + selectedEntry.tierColor.toString(16).padStart(6, '0') }"
-            >{{ selectedEntry.item.category }}</span>
-            <button class="close-btn" @click="engine?.focusById(null)" :aria-label="t('close')">&times;</button>
-          </div>
-
-          <h2 class="panel-title"><MirrorText :text="selectedEntry.item.title" /></h2>
-
-          <div class="panel-tags" v-if="selectedEntry.item.tags?.length">
-            <span v-for="tag in selectedEntry.item.tags" :key="tag">#{{ tag }}</span>
-          </div>
-
-          <div class="panel-desc">
-            <RichText v-if="selectedEntry.item.desc" :text="selectedEntry.item.desc" />
-            <p v-else-if="selectedHydrating" class="panel-desc-loading" role="status" aria-live="polite">{{ t('loadingEntryDesc') }}</p>
-            <p v-else class="panel-desc-empty">{{ t('noDescription') }}</p>
-          </div>
-
-          <a v-if="selectedEntry.item.link" :href="selectedEntry.item.link" target="_blank" rel="noopener" class="panel-link">
-            <ExternalLink :size="12" :stroke-width="2" />
-            {{ t('openLinkShort') }}
-          </a>
-
-        </div>
-      </transition>
-    </aside>
+    <BergFocusCard
+      :entry="selectedEntry"
+      :tier-label="selectedTierLabel"
+      :hydrating="selectedHydrating"
+      @close="closeFocus"
+    />
   </div>
 </template>
 
 <style scoped>
-/* ═══ 3D 冰山：橙-蓝-黑深海主题界面（零 backdrop-filter，保证 WebGL 合成性能） ═══ */
-.iceberg-3d-page {
-  position: fixed; inset: 0; background: #000;
+.berg-page {
+  position: fixed;
+  inset: 0;
   overflow: hidden;
-  font-family: var(--font-sans);
+  background-color: var(--berg-abyssDeep);
+  color: var(--berg-text);
+  font-family: var(--berg-font-sans);
   -webkit-font-smoothing: antialiased;
-  color: var(--color-text-primary);
 }
 
-.scene-sky {
-  position: absolute; inset: 0; z-index: 0; overflow: hidden;
-}
-.scene-sky-layer {
-  position: absolute; inset: -12%;
-  background:
-    radial-gradient(38% 32% at 18% 22%, rgba(255, 107, 6, 0.28), transparent 70%),
-    radial-gradient(45% 40% at 78% 28%, rgba(10, 90, 153, 0.45), transparent 70%),
-    radial-gradient(30% 30% at 55% 82%, rgba(125, 181, 220, 0.22), transparent 70%),
-    linear-gradient(180deg, #0a2a4a 0%, #04101c 55%, #000 100%);
-  will-change: transform;
-  animation: sky-flow 28s ease-in-out infinite alternate;
-}
-@keyframes sky-flow {
-  from { transform: translate3d(-1.5%, -1%, 0) scale(1.04); }
-  to { transform: translate3d(1.5%, 1%, 0) scale(1.07); }
-}
-.scene-sky-overlay {
-  position: absolute; inset: 0; pointer-events: none;
-  background: linear-gradient(180deg, rgba(0,0,0,0.45) 0%, rgba(0,0,0,0.2) 20%, rgba(0,0,0,0.2) 80%, rgba(0,0,0,0.7) 100%);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .scene-sky-layer { animation: none; }
-}
-
-.canvas-container {
-  position: absolute; inset: 0; z-index: 1;
-  touch-action: none;
-}
-
-.scene-atmosphere {
-  position: absolute; inset: 0; z-index: 2; pointer-events: none;
-  mix-blend-mode: screen;
-  background:
-    radial-gradient(42% 38% at 18% 12%, rgba(255, 107, 6, 0.16) 0%, transparent 70%),
-    radial-gradient(55% 50% at 82% 88%, rgba(10, 90, 153, 0.22) 0%, transparent 70%),
-    radial-gradient(30% 28% at 70% 18%, rgba(125, 181, 220, 0.1) 0%, transparent 70%);
-}
-
-.scene-loading, .scene-error {
-  position: absolute; inset: 0; z-index: 50;
-  display: flex; flex-direction: column; align-items: center; justify-content: center;
-  gap: 1rem;
-  background: rgba(2, 5, 10, 0.94);
-}
-.scene-loading p, .scene-error p {
-  color: var(--white-55); font-size: var(--font-sm); letter-spacing: 0.04em;
-}
-.scene-loading-spinner {
-  width: 32px; height: 32px;
-  border: 2px solid var(--white-10);
-  border-top-color: var(--color-accent);
-  border-radius: 50%;
-  animation: spin 0.8s linear infinite;
-}
-@keyframes spin { to { transform: rotate(360deg); } }
-
-.scene-ui {
-  position: absolute; top: 0; left: 0; right: 0; z-index: 10;
-  display: flex; justify-content: space-between; align-items: center; gap: 0.75rem;
-  padding: calc(1.25rem + env(safe-area-inset-top, 0px)) calc(1.25rem + env(safe-area-inset-right, 0px)) 1rem calc(1.25rem + env(safe-area-inset-left, 0px));
-  pointer-events: none;
-  transition: opacity 0.3s ease;
-}
-.scene-ui.hidden { opacity: 0; pointer-events: none; }
-
-.scene-controls-right {
-  display: inline-flex; align-items: center; gap: 0.65rem;
-  pointer-events: auto;
-}
-
-.back-btn {
-  pointer-events: auto;
-  display: inline-flex; align-items: center; gap: 0.5rem;
-  padding: 0.45rem 0.9rem; border-radius: 8px;
-  border: 1px solid var(--white-10);
-  background: rgba(5, 10, 18, 0.86);
-  color: var(--white-70); text-decoration: none; font-size: var(--font-sm);
-  transition: color 0.2s, border-color 0.2s, background 0.2s;
-}
-.back-btn:hover {
-  color: var(--color-accent-soft);
-  border-color: var(--white-20);
-  background: rgba(10, 16, 28, 0.94);
-}
-
-.mode-switch {
-  display: inline-flex; align-items: center;
-  padding: 0.2rem; border-radius: 8px;
-  border: 1px solid var(--white-10);
-  background: rgba(5, 10, 18, 0.86);
-  gap: 0.2rem;
-}
-.mode-btn {
-  display: inline-flex; align-items: center; gap: 0.35rem;
-  padding: 0.35rem 0.7rem; border-radius: 6px;
-  border: 1px solid transparent;
-  background: transparent;
-  color: var(--white-55); font-size: var(--font-xs); font-weight: 500;
-  cursor: pointer;
-  transition: color 0.16s, background 0.16s, border-color 0.16s;
-}
-.mode-btn:hover { color: var(--white-90); }
-.mode-btn.is-active {
-  color: var(--color-accent-soft);
-  background: rgba(255, 107, 6, 0.14);
-  border-color: rgba(255, 179, 111, 0.32);
-}
-
-.scene-brand {
-  display: inline-flex; align-items: center;
-  padding: 0.48rem 0.85rem; border-radius: 8px;
-  border: 1px solid var(--white-08);
-  background: rgba(5, 10, 18, 0.82);
-  color: var(--white-45); font-size: var(--font-tiny); letter-spacing: 0.12em;
-  text-transform: uppercase;
-}
-
-.dive-hud {
+/* 画布铺满视口；天空 / 水体都在 WebGL 内渲染，界面层不再叠 CSS 天空 */
+.berg-canvas {
   position: absolute;
-  left: calc(1.25rem + env(safe-area-inset-left, 0px));
-  bottom: calc(3.1rem + env(safe-area-inset-bottom, 0px));
-  z-index: 11;
-  display: flex; flex-direction: column; align-items: flex-start; gap: 0.45rem;
-  max-width: min(320px, calc(100vw - 2.5rem));
-}
-.dive-telemetry {
-  display: inline-flex; align-items: center; flex-wrap: wrap; gap: 0.45rem;
-  padding: 0.4rem 0.75rem; border-radius: 8px;
-  border: 1px solid var(--white-10);
-  background: rgba(5, 10, 18, 0.86);
-  font-size: var(--font-xs); color: var(--white-80);
-}
-.dive-depth { font-weight: 700; color: var(--color-accent-soft); }
-.dive-sep { color: var(--white-25); }
-.dive-tier { color: var(--white-65); }
-.dive-speed { color: var(--white-55); }
-
-.dive-sonar-btn {
-  display: inline-flex; align-items: center; gap: 0.45rem;
-  padding: 0.45rem 0.8rem; border-radius: 8px;
-  border: 1px solid rgba(127, 224, 195, 0.35);
-  background: rgba(5, 14, 22, 0.9);
-  color: #9ff0d8; font-size: var(--font-xs);
-  cursor: pointer; max-width: 100%;
-  transition: border-color 0.16s, background 0.16s;
-}
-.dive-sonar-btn:hover:not(:disabled) {
-  border-color: rgba(127, 224, 195, 0.7);
-  background: rgba(8, 22, 32, 0.95);
-}
-.dive-sonar-btn:disabled {
-  border-color: var(--white-08);
-  color: var(--white-40);
-  cursor: default;
-}
-.dive-sonar-title {
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-}
-.dive-sonar-dist {
-  color: var(--white-55); flex-shrink: 0;
+  inset: 0;
+  touch-action: none;
+  outline: none;
 }
 
-.dive-hint-bar {
+.berg-page .berg-canvas:focus-visible {
+  outline: calc(var(--berg-stroke) * 2) solid var(--berg-beam);
+  outline-offset: calc(var(--berg-stroke) * -6);
+}
+
+.berg-topbar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 10;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: start;
+  gap: var(--berg-space-4);
+  padding:
+    calc(var(--berg-space-4) + env(safe-area-inset-top, 0px))
+    calc(var(--berg-space-4) + env(safe-area-inset-right, 0px))
+    0
+    calc(var(--berg-space-4) + env(safe-area-inset-left, 0px));
+  pointer-events: none;
+}
+
+.berg-topbar > * {
+  pointer-events: auto;
+}
+
+.berg-topbar-left {
+  justify-self: start;
+  display: flex;
+  align-items: center;
+  gap: var(--berg-space-3);
+  min-width: 0;
+}
+
+.berg-topbar-center {
+  justify-self: center;
+}
+
+.berg-topbar-right {
+  justify-self: end;
+  min-width: 0;
+}
+
+.berg-title {
+  font-size: var(--berg-label);
+  line-height: 1.2;
+  letter-spacing: var(--berg-track);
+  text-transform: uppercase;
+  color: var(--berg-ink-dim);
+  white-space: nowrap;
+}
+
+.berg-status {
+  position: absolute;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--berg-space-4);
+  padding: var(--berg-space-6);
+  background-color: var(--berg-abyssDeep);
+  color: var(--berg-ink-dim);
+  font-size: var(--berg-fs-body);
+  letter-spacing: var(--berg-track);
+  text-align: center;
+}
+
+.berg-spinner {
+  width: calc(var(--berg-readout) * 1.6);
+  height: calc(var(--berg-readout) * 1.6);
+  border: var(--berg-stroke) solid var(--berg-hair);
+  border-top-color: var(--berg-ice);
+  border-radius: 50%;
+  animation: berg-spin calc(var(--berg-dur-slow) * 2) linear infinite;
+}
+
+@keyframes berg-spin {
+  to { transform: rotate(360deg); }
+}
+
+.berg-hint {
   position: absolute;
   left: 50%;
-  bottom: calc(1rem + env(safe-area-inset-bottom, 0px));
+  bottom: calc(var(--berg-space-6) + env(safe-area-inset-bottom, 0px));
+  z-index: 12;
   transform: translateX(-50%);
-  z-index: 10;
-  padding: 0.35rem 0.85rem;
-  border-radius: 6px;
-  border: 1px solid var(--white-08);
-  background: rgba(5, 10, 18, 0.82);
-  color: var(--white-55);
-  font-size: var(--font-tiny);
+  pointer-events: none;
   white-space: nowrap;
-  pointer-events: none;
 }
 
-.dive-touch-pad {
-  display: none;
-}
-
+/* 触屏 / 窄屏：潜航时仪表簇给触控板让位；巡航时的触控提示抬到仪表簇之上 */
 @media (pointer: coarse), (max-width: 768px) {
-  .scene-brand, .dive-hint-bar { display: none; }
-  .dive-hud {
-    bottom: calc(1rem + env(safe-area-inset-bottom, 0px));
-    left: calc(0.85rem + env(safe-area-inset-left, 0px));
+  .berg-page.is-dive .berg-cluster {
+    bottom: calc(var(--berg-pad-size) * 2 + var(--berg-space-4) * 2 + env(safe-area-inset-bottom, 0px));
   }
-  .dive-touch-pad {
-    position: absolute;
-    right: calc(0.85rem + env(safe-area-inset-right, 0px));
-    bottom: calc(1rem + env(safe-area-inset-bottom, 0px));
-    z-index: 12;
-    display: flex; align-items: flex-end; gap: 0.6rem;
-    touch-action: none;
-  }
-  .dive-pad-cluster {
-    display: flex; align-items: center; gap: 0.25rem;
-  }
-  .dive-pad-col {
-    display: flex; flex-direction: column; gap: 0.25rem;
-  }
-  .dive-pad-btn {
-    width: 40px; height: 40px; border-radius: 8px;
-    border: 1px solid var(--white-12);
-    background: rgba(5, 10, 18, 0.86);
-    color: var(--white-80); font-size: 0.9rem;
-    display: grid; place-items: center;
-    touch-action: none;
-  }
-  .dive-pad-btn:active {
-    background: rgba(255, 107, 6, 0.25);
-    border-color: var(--color-accent-soft);
+
+  .berg-hint {
+    bottom: calc(var(--berg-readout) * 9 + env(safe-area-inset-bottom, 0px));
   }
 }
-
-.touch-hint {
-  position: absolute; left: 50%; z-index: 15;
-  bottom: calc(1.75rem + env(safe-area-inset-bottom, 0px));
-  transform: translateX(-50%);
-  padding: 0.55rem 1rem;
-  border: 1px solid var(--white-10);
-  border-radius: 8px;
-  background: rgba(5, 10, 18, 0.88);
-  color: var(--white-65);
-  font-size: var(--font-xs); letter-spacing: 0.06em; white-space: nowrap;
-  pointer-events: none;
-  animation: hint-in 0.5s var(--ease-out) both;
-}
-@keyframes hint-in { from { opacity: 0; transform: translate(-50%, 8px); } to { opacity: 1; transform: translate(-50%, 0); } }
-@media (prefers-reduced-motion: reduce) {
-  .touch-hint { animation: none; }
-}
-
-.detail-panel {
-  position: absolute; top: 0; right: 0; bottom: 0; z-index: 20;
-  width: 420px; max-width: 90vw;
-  background: rgba(5, 9, 16, 0.94);
-  border-left: 1px solid var(--white-08);
-  box-shadow: -24px 0 60px rgba(0, 0, 0, 0.55);
-  transform: translateX(100%);
-  transition: transform 0.35s var(--ease-emphatic);
-  display: flex; flex-direction: column;
-}
-.detail-panel.open { transform: translateX(0); }
-
-.panel-inner {
-  padding: 2.5rem 2rem; height: 100%;
-  box-sizing: border-box; overflow-y: auto;
-  -webkit-overflow-scrolling: touch;
-  overscroll-behavior: contain;
-  display: flex; flex-direction: column;
-}
-
-.panel-top {
-  display: flex; justify-content: space-between; align-items: flex-start;
-  margin-bottom: 1.5rem;
-}
-
-.cat-badge {
-  font-size: var(--font-xs); font-weight: 700;
-  border: 1px solid; padding: 0.25rem 0.65rem; border-radius: 6px;
-  background: rgba(0, 0, 0, 0.3);
-  transition: opacity 0.3s ease, transform 0.3s ease;
-}
-.panel-switch-enter-from .cat-badge,
-.panel-switch-leave-to .cat-badge { opacity: 0; transform: translateY(8px); }
-
-.close-btn {
-  background: none; border: none; color: var(--white-60); cursor: pointer;
-  font-size: 1.5rem; line-height: 1;
-  min-width: 44px; min-height: 44px;
-  display: inline-flex; align-items: center; justify-content: center;
-  margin: -0.5rem -0.75rem -0.5rem 0;
-  border-radius: 8px;
-  transition: color 0.15s;
-}
-.close-btn:hover { color: var(--color-accent-soft); }
-
-.panel-title {
-  margin: 0 0 1rem; font-size: 1.25rem; font-weight: 700;
-  line-height: 1.35; color: var(--white-92); letter-spacing: 0.01em;
-  transition: opacity 0.3s ease 0.04s, transform 0.3s ease 0.04s;
-}
-.panel-switch-enter-from .panel-title,
-.panel-switch-leave-to .panel-title { opacity: 0; transform: translateY(8px); }
-
-.panel-tags {
-  display: flex; flex-wrap: wrap; gap: 0.5rem 0.75rem; margin-bottom: 1.25rem;
-  transition: opacity 0.3s ease 0.08s, transform 0.3s ease 0.08s;
-}
-.panel-tags span { font-size: var(--font-xs); color: var(--white-45); }
-.panel-switch-enter-from .panel-tags,
-.panel-switch-leave-to .panel-tags { opacity: 0; transform: translateY(8px); }
-
-.panel-desc {
-  font-size: var(--font-sm); line-height: 1.7; color: var(--white-60);
-  margin: 0; flex: 1;
-  transition: opacity 0.3s ease 0.12s, transform 0.3s ease 0.12s;
-}
-.panel-desc-loading { margin: 0; color: var(--white-45); }
-.panel-desc-empty { margin: 0; color: var(--white-35); font-style: italic; }
-.panel-switch-enter-from .panel-desc,
-.panel-switch-leave-to .panel-desc { opacity: 0; transform: translateY(8px); }
-
-.panel-link {
-  display: inline-flex; align-items: center; gap: 0.5rem;
-  margin-top: 1.5rem; padding: 0.5rem 1.25rem;
-  border: 1px solid var(--white-18); border-radius: 8px;
-  font-size: var(--font-xs); font-weight: 700; color: var(--white-65); text-decoration: none;
-  transition: background 0.15s, color 0.15s, border-color 0.15s, opacity 0.3s ease 0.16s, transform 0.3s ease 0.16s;
-  align-self: flex-start;
-}
-.panel-link:hover {
-  background: var(--white-08); color: var(--color-accent-soft); border-color: var(--color-accent-soft);
-}
-.panel-switch-enter-from .panel-link,
-.panel-switch-leave-to .panel-link { opacity: 0; transform: translateY(8px); }
-
-.panel-inner::-webkit-scrollbar { width: 4px; }
-.panel-inner::-webkit-scrollbar-track { background: transparent; }
-.panel-inner::-webkit-scrollbar-thumb { background: var(--white-12); border-radius: 999px; }
-
-.panel-switch-enter-active, .panel-switch-leave-active {
-  transition: opacity 0.2s ease;
-}
-.panel-switch-enter-from, .panel-switch-leave-to { opacity: 0; }
-
-.panel-grabber { display: none; }
 
 @media (max-width: 640px) {
-  .detail-panel {
-    width: 100%; max-width: none; border-left: none; border-top: 1px solid var(--white-08);
-    top: auto;
-    height: 70vh; height: 70dvh;
-    transform: translateY(100%);
+  .berg-topbar {
+    grid-template-columns: 1fr auto;
+    grid-template-areas:
+      'left right'
+      'center center';
+    row-gap: var(--berg-space-3);
   }
-  .detail-panel.open { transform: translateY(0); }
-  .panel-grabber {
-    display: flex; align-items: center; justify-content: center;
-    flex: 0 0 auto; height: 28px; margin-top: 6px;
-    touch-action: none;
+
+  .berg-topbar-left {
+    grid-area: left;
   }
-  .panel-grabber span {
-    width: 40px; height: 4px; border-radius: 999px;
-    background: var(--white-18);
+
+  .berg-topbar-center {
+    grid-area: center;
   }
-  .panel-inner {
-    flex: 1 1 auto; min-height: 0; height: auto;
-    padding: 1rem 1.5rem calc(1.5rem + env(safe-area-inset-bottom, 0px));
+
+  .berg-topbar-right {
+    grid-area: right;
   }
-  .panel-title { font-size: 1.15rem; }
+
+  .berg-title {
+    display: none;
+  }
+
+  /* 抽屉升起时盖住左下仪表簇 */
+  .berg-page.is-focused .berg-cluster {
+    opacity: 0;
+    pointer-events: none;
+  }
 }
 </style>
