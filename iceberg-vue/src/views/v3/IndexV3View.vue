@@ -94,7 +94,7 @@ interface WallApi {
   markFav: (id: string) => void
   setTooltipActive: (id: string | null) => void
   getEl: (id: string) => HTMLElement | null
-  getWall: () => { ids: string[]; scatter: boolean } | null
+  getWall: () => { ids: string[]; order: string[]; scatter: boolean } | null
 }
 interface CmdBarApi {
   togglePanel: (source?: 'fab' | 'bar') => void
@@ -109,11 +109,19 @@ const wallRef = ref<WallApi | null>(null)
 const cmdBarRef = ref<CmdBarApi | null>(null)
 const hoverCardRef = ref<HoverCardApi | null>(null)
 
+/** 等数据索引就绪；失败时返回 false（错误态由 loadError + 重试按钮承担），调用方直接退出。 */
+async function whenReady(): Promise<boolean> {
+  await initPromise
+  return loaded.value
+}
+
 function navOrder(): string[] {
   const w = wallRef.value?.getWall()
   const vis = filterResult.value.visible
-  if (w && w.ids.length === dataset.value.items.length) {
-    return vis ? w.ids.filter((id) => vis.has(id)) : w.ids
+  // 以墙的完整渲染顺序为准（order 覆盖尚未挂载的层），避免渐进挂载期间导航顺序与墙不一致；
+  // 墙未就绪或被搜索/筛选收窄时回退可见序
+  if (w && w.order.length === dataset.value.items.length) {
+    return vis ? w.order.filter((id) => vis.has(id)) : w.order
   }
   return filterResult.value.visibleOrder
 }
@@ -162,8 +170,7 @@ let dialogOpenSeq = 0
 async function openEntryDialog(id: string, fromId?: string | null) {
   const seq = ++dialogOpenSeq
   if (!loaded.value) {
-    await initPromise
-    if (seq !== dialogOpenSeq || unmounted) return
+    if (!(await whenReady()) || seq !== dialogOpenSeq || unmounted) return
   }
   const resolved = resolveV3Id(dataset.value, id)
   const item = dataset.value.byId.get(resolved)
@@ -238,8 +245,7 @@ async function showHover(el: HTMLElement, id: string) {
   if (window.innerWidth < 1024 || detailModeVal.value === 'modal') return
   const seq = ++hoverSeq
   if (!loaded.value) {
-    await initPromise
-    if (seq !== hoverSeq || unmounted || detailModeVal.value === 'modal') return
+    if (!(await whenReady()) || seq !== hoverSeq || unmounted || detailModeVal.value === 'modal') return
   }
   if (hoverEntryEl !== el) return
   const resolved = resolveV3Id(dataset.value, id)
@@ -295,8 +301,7 @@ async function openEntry(
   rawId: string,
   opts: { fromId?: string | null; preferHover?: boolean } = {},
 ) {
-  await initPromise
-  if (unmounted) return
+  if (!(await whenReady()) || unmounted) return
   const id = resolveV3Id(dataset.value, rawId)
   if (!id) return
   const item = dataset.value.byId.get(id)
@@ -409,8 +414,7 @@ function jumpTier(name: string) {
 }
 
 async function readDeepLink() {
-  await initPromise
-  if (unmounted) return
+  if (!(await whenReady()) || unmounted) return
   const qs = new URLSearchParams(window.location.search)
   const restoredIds = trailOn.value
     ? decodeTrail(qs.get('trail')).map((id) => resolveV3Id(dataset.value, id)).filter((id) => dataset.value.byId.has(id))
@@ -563,8 +567,7 @@ onMounted(async () => {
     strataEl.addEventListener('keydown', onWallKeyDown)
   }
 
-  await initPromise
-  if (unmounted) return
+  if (!(await whenReady()) || unmounted) return
 
   applyV3UrlState(window.location.search, dataset.value)
   for (const atom of [

@@ -7,7 +7,7 @@
  * 分类聚合页把「同一分类下的全部词条标题 + 正文」放进一个真实 URL：
  * 1461 条正文 100% 进 HTML，而页面数只有 15 个（体积约为逐条预渲染的 1/22）。
  *
- * 数据装配走 `useIcebergDataSource()`（与主图同一条链路），因此副表订正过的
+ * 数据装配走 `lib/dataLoader` 的 buildV3DatasetFromShards（与主图同一条链路），因此副表订正过的
  * 标题/正文、`categories.csv` 的副分类、`overrides.csv` 的覆盖值都会一致生效；
  * 用原始 `item.category` 筛选会漏掉副表里挂了副分类的词条。
  */

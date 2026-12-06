@@ -12,6 +12,7 @@ import { createDataCompilerPlugin } from './vite-plugins/dataCompiler'
 import { createDevWorkbenchPlugins } from './vite-plugins/devWorkbench'
 import { createPreloadPlugins } from './vite-plugins/preload'
 import { createSeoPlugins } from './vite-plugins/seo'
+import { createUnshieldPlugin } from './vite-plugins/unshield'
 
 const SITE_ORIGIN = String(siteConfig.origin).replace(/\/+$/, '')
 
@@ -49,6 +50,8 @@ export default defineConfig({
       prerenderScript: path.resolve(__dirname, 'src/prerender.ts'),
       additionalPrerenderRoutes: ['/home', '/handbook', '/features', '/on-this-day', '/ancient-book', '/stars', '/3d'],
     }),
+    // 必须在预渲染写盘之后、VitePWA 生成 precache 清单之前执行
+    createUnshieldPlugin(__dirname),
     ...(!process.env.VITEST
       ? [
           VitePWA({
@@ -85,10 +88,13 @@ export default defineConfig({
                 },
                 {
                   urlPattern: ({ url }) => url.pathname.includes('/data/'),
-                  handler: 'StaleWhileRevalidate',
+                  // 数据分片与页面代码强耦合：优先走网络，离线才回退缓存。
+                  // 缓存名带数据哈希，词条数据一变就换新桶，不会读到上一版本的旧分片。
+                  handler: 'NetworkFirst',
                   options: {
-                    cacheName: 'iceberg-data',
-                    expiration: { maxEntries: 32, maxAgeSeconds: 60 * 60 * 24 * 30 },
+                    cacheName: `iceberg-data-${DATA_HASH}`,
+                    networkTimeoutSeconds: 4,
+                    expiration: { maxEntries: 32, maxAgeSeconds: 60 * 60 * 24 },
                   },
                 },
               ],

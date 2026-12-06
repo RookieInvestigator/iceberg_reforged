@@ -1,3 +1,11 @@
+/**
+ * 自研轻量状态原子（替代 nanostores）：shallowRef + 同步监听器集合。
+ *
+ * listen / subscribe 的契约差异（两者都返回「取消函数」，调用后不再触发）：
+ * - listen(fn)：**只登记，不立即回调**；之后每次 set() 真正改变值时同步收到 (next, prev)。
+ * - subscribe(fn)：**先立即回调一次当前值**（此时 prev 为 undefined），随后等同 listen。
+ * - set() 用 Object.is 判等：写入相同值直接返回，既不更新也不通知任何监听器。
+ */
 import {
   computed as vueComputed,
   shallowRef,

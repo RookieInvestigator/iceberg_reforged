@@ -8,8 +8,8 @@
  * 保留字段一律不生效，由 appendix.ts 记入 violations 并在此上报（不静默）。
  *
  * ⚠️ tags 必须**连带重算派生字段**，否则会出现「筛选按旧标签、墙显示旧 emoji」这类半生效状态：
- *   tags → emojis = tags.map(nameToEmoji) —— emojis 才是词条墙/ScatterField/导出渲染的字段，
- *   也是 useFilterPipeline 做标签筛选的依据（都在 lib/data.ts 的 normalizeData 里算）。
+ *   tags → emojis = tags.map(nameToEmoji) —— emojis 才是词条墙/导出渲染的字段，
+ *   也是标签筛选的依据（都在 lib/data.ts 的 normalizeData 里算）。
  *
  * 同键多行（CSV 历史遗留）取**最后一条**：apply_feedback.py 按 (item_id, field) upsert，
  * 正常只有一行；last-wins 与「新采纳覆盖旧值」的约定一致。

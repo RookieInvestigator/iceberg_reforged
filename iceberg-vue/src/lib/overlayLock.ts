@@ -1,7 +1,7 @@
 /**
  * 模块级滚动锁管理器（audit F20）。
  *
- * BaseModal / MobileSheet 等 overlay 组件用 `lockOverlay()` 加锁：
+ * BaseModal / V3EntryDialog 等 overlay 组件用 `lockOverlay()` 加锁：
  * - 保存加锁前的原始 overflow 值，关闭后**原样恢复**（含用户自定义样式）
  * - token 管理：任意层数叠加时，只有最后一层释放才恢复背景滚动
  * - 每个组件实例持有一个 token，卸载时自动释放

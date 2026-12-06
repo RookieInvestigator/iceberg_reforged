@@ -1,7 +1,7 @@
 /**
  * wallExport —— 2D 词条墙导出 PNG（独立实现，不复用 canvas 实验代码）。
  *
- * 量纲以主界面 v2 为基准（V2TierChapter.vue / index.css），导出按海报观感整体放大一档：
+ * 量纲以主界面词条墙为基准（V3Wall.vue / index.css），导出按海报观感整体放大一档：
  * - 题头海报级：眉题 13 / 标题 54 / meta 13 / intro 15；
  * - 章节：层间距 52，层级名 13px/400/0.35em/居中/下间距 36，仅 tier 名；
  * - 容器：flex-wrap 居中，gap-x 20px / gap-y 16px，内容左右留白 60px；
@@ -35,7 +35,7 @@ export interface ExportStyle {
   /** 芯片字号 px（已含 1.15em 换算，见调用方） */
   fontPx: number
   fontFamily: string
-  /** 以下 px 均以 16px 根换算，见 V2TierChapter scoped（rem→px @16） */
+  /** 以下 px 均以 16px 根换算（rem→px @16） */
   padX: number
   padY: number
   gapX: number
@@ -172,7 +172,7 @@ export interface WallExportLayout {
   height: number
 }
 
-/** 题头行（调用方传 V2Header 同款三件套；绘制时逐行居中） */
+/** 题头行（调用方传 kicker / title / meta / intro；绘制时逐行居中） */
 export interface CoverInput {
   kicker: string
   title: string
@@ -643,7 +643,7 @@ export interface ExportPngOptions {
   style: ExportStyle
   state: ExportState
   titleColorOf: (item: ExportItem) => string
-  /** 题头三件套（V2Header 同款；不传则无题头） */
+  /** 题头三件套（不传则无题头） */
   cover?: CoverInput
   /** 图例（分类色点 + tag 释义；不传则无图例） */
   legend?: LegendInput

@@ -34,8 +34,8 @@ const router = createRouter({
   // 不配置的话浏览器保持原 scrollY：从长长的分类页滚到底点另一个分类，新页面直接停在
   // 34000px 处（实测），用户看到的是中段而非标题。三条例外各有理由：
   // - savedPosition：浏览器前进/后退还原原位置，这是「返回」该有的语义
-  // - to.hash：词条深链是 #<8hex> 的会话态，页面里没有对应元素，交给 V2Interactivity
-  //   弹窗；这里若返回 { top: 0 } 会抢走深链的落点
+  // - to.hash：词条深链是 #<8hex> 的会话态，页面里没有对应元素，交给 views/v3/IndexV3View.vue
+  //   的深链弹窗；这里若返回 { top: 0 } 会抢走深链的落点
   // - path 相同（只换查询串）：页面内容没换，重排到顶部会打断正在看的位置
   scrollBehavior(to, from, savedPosition) {
     if (savedPosition) return savedPosition

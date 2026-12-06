@@ -5,7 +5,7 @@ import type { TrailNode } from './iceberg/useTrail'
 import type { EntryIA } from './useEntryInteractions'
 
 /**
- * 主冰山图（IndexNextView）全量下发数据的注入键（codeq 第二波：11 个字符串 key 全部类型化，
+ * 主冰山图（views/v3/IndexV3View.vue）全量下发数据的注入键（codeq 第二波：11 个字符串 key 全部类型化，
  * 拼写错误从「静默回退默认值」变为编译期报错）。
  */
 
@@ -15,7 +15,7 @@ export const FILTER_VISIBLE_KEY: InjectionKey<ShallowRef<Set<string> | null>> = 
 /** dim 模式（筛选变暗而非隐藏）下需要变暗的词条 id 集合；null = 无变暗。perf：模板 :class + v-memo 响应式下发，替代命令式 classList 循环 */
 export const DIM_ITEMS_KEY: InjectionKey<ShallowRef<Set<string> | null>> = Symbol('dimItems')
 
-/** 渲染词条 = 归一化词条 + 所属层级名（主图 IndexNextView 组装） */
+/** 渲染词条 = 归一化词条 + 所属层级名（主图 views/v3/IndexV3View.vue 组装） */
 export type RenderItem = IcebergItem & { tier: string }
 
 export const TIER_ORDER_KEY: InjectionKey<string[]> = Symbol('tierOrder')

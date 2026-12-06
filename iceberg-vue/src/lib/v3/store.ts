@@ -64,7 +64,7 @@ export function resetV3Settings() {
   reducedMotion.set(false)
 }
 
-/** V2 规范 5 档词条字号映射（与 IndexNextView 一致） */
+/** V2 规范 5 档词条字号映射（与 views/v3/IndexV3View.vue 一致） */
 export const FONT_SCALE_MAP: Record<string, string> = {
   xs: '0.75rem',
   sm: '0.875rem',

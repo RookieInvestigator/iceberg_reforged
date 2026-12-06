@@ -49,7 +49,7 @@ export interface CategoryApplyStat {
 
 /**
  * 副表装配唯一入口（分类区域）：把 categories.csv 的主分类覆盖 / 副分类 与墙渐变色标挂到
- * data.tiers 条目上（消费方只有 useIcebergDataSource）。
+ * data.tiers 条目上（消费方只有 lib/iceberg/compileDataset.ts）。
  *
  * 未知分类的处理刻意不对称：
  *   · `role=main` 是显式指定，照用（颜色回退 defaultColor，构建门才拦未知分类）；

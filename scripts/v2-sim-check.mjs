@@ -19,18 +19,13 @@ function sim(a, b) {
   return { la: n, lb: m, lcs, pct: (2 * lcs / (n + m) * 100).toFixed(1) }
 }
 
-const pairs = [
-  ['components/items/V2Interactivity.vue', 'components/items/ItemInteractivity.vue'],
-  ['components/items/V2Tooltip.vue', 'components/items/ItemTooltip.vue'],
-  ['components/items/V2Sheet.vue', 'components/items/MobileSheet.vue'],
-  ['components/items/V2EntryCard.vue', 'components/items/EntryDetailCardNext.vue'],
-  ['views/IndexNextView.vue', 'views/IndexView.vue'],
-  ['components/iceberg/V2Header.vue', 'components/iceberg/Header.vue'],
-  ['components/iceberg/V2Wall.vue', 'components/iceberg/TierNav.vue'],
-  ['components/iceberg/V2FilterBar.vue', 'components/iceberg/IcebergApp.vue'],
-  ['components/iceberg/V2Colophon.vue', 'components/layout/FooterSection.vue'],
-  ['components/iceberg/V2TierChapter.vue', 'views/IndexView.vue'],
-]
+// 架构重构后 V2 词条墙与 V1 古籍相关组件/视图已全部删除，原对比对无一存活：
+// pairs 留空即无可对比项（脚本保留，便于日后新增对比对时复用 sim()）。
+const pairs = []
+
+if (pairs.length === 0) {
+  console.log('v2-sim-check：V2 / V1 对比文件已随架构重构删除，无可对比项。')
+}
 
 for (const [a, b] of pairs) {
   const r = sim(a, b)

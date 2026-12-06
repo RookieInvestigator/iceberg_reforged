@@ -4,7 +4,7 @@ import { mulberry32 } from './prng'
  * 深潜布局纯逻辑（审计外新页面 /dive 可单测部分）：
  * - Y 轴即深度：水面 y=0，每层 60 单位，8 层海床止于 y=-480
  * - 词条按层级落带，带内位置由 id 哈希确定（mulberry32，与旧错落同分布族）
- * - 与渲染层（diveEngine）通过纯数据契约交互，便于单测锁定
+ * - 与渲染层（diveMode）通过纯数据契约交互，便于单测锁定
  */
 
 export const DIVE_BAND_HEIGHT = 60

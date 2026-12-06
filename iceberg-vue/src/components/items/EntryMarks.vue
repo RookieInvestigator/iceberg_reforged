@@ -83,7 +83,7 @@ const otdMark = computed(() => {
 </template>
 
 <style scoped>
-/* 气泡样式不在这里：走 components/ui/TipBubble.vue + styles/v2.css 的 .tip-anchor/.tip-bubble */
+/* 气泡样式不在这里：走 components/ui/TipBubble.vue 的 .tip-anchor/.tip-bubble（scoped） */
 .marks { display: inline-flex; align-items: center; gap: 2px; }
 .mark {
   display: inline-flex; align-items: center; justify-content: center;

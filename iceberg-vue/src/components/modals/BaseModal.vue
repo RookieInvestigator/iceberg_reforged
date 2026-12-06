@@ -132,7 +132,7 @@ onUnmounted(() => {
 <template>
   <Teleport to="body">
     <!-- Transition 要包在一直渲染的节点上、由内部的 v-if 触发 enter/leave。
-        原先 v-if 在父组件（`<V2EntryCard v-if="modalItem">`），一 emit('close')
+        原先 v-if 在父组件（弹窗内容随 modalItem 整体销毁），一 emit('close')
         整个组件就被销毁，Transition 根本来不及播 leave —— 打开有淡入、关闭硬消失。 -->
     <Transition name="fade-up" appear @after-leave="finishClose">
       <div v-if="shown" class="modal-overlay" @click.self="requestClose" @touchmove.self.prevent>

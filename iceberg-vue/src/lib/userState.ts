@@ -9,7 +9,7 @@ export interface UserProfile {
 }
 
 /**
- * P1-10: 轻量用户态模块 —— 只依赖 nanostores 与环境变量，不引入 Supabase SDK，
+ * P1-10: 轻量用户态模块 —— 只依赖 reactiveAtom 与环境变量，不引入 Supabase SDK，
  * 供首屏组件（Header 等）读取登录态；重逻辑（会话恢复/onAuthChange）留在 authStore，
  * 由空闲预载触发，从而把 @supabase/supabase-js 移出首屏关键路径。
  */

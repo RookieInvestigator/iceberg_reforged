@@ -6,7 +6,7 @@ import { toggleInteraction, fetchInteractionCount, fetchMyInteractions, fetchCom
 import { reportError } from './report'
 
 /**
- * P2-14（codeq）：词条详情交互共享 composable —— 收敛 EntryDetailCardNext / MobileSheet
+ * P2-14（codeq）：词条详情交互共享 composable —— 收敛 V3EntryDialog 等详情外壳
  * 原先三处重复的逻辑：toggleFav（逐字相同）、点赞/评论计数加载（F12 序号防串项，同构）、
  * toggleItemLike、copyShareLink（带定时器清理）、评论区展开开关。
  *
@@ -130,5 +130,5 @@ export function useEntryInteractions(
   }
 }
 
-/** V2EntryBody 接收的交互实例类型（外壳单实例持有，body 只消费） */
+/** EntryBody 接收的交互实例类型（外壳单实例持有，body 只消费） */
 export type EntryIA = ReturnType<typeof useEntryInteractions>

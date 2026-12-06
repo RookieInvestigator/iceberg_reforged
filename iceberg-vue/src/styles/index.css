@@ -192,7 +192,7 @@
 
   /* ===== Tooltip =====
    两种模式：
-   ① .tooltip-box.floating（生产，ItemTooltip floating=true）：body 级浮动层，
+   ① .tooltip-box.floating（生产，V3HoverCard floating 模式）：body 级浮动层，
       position: fixed + 视口坐标（useTooltip 8px 硬钳制）——不属于任何可裁剪祖先盒的
       后代（tier 合成层 / content-visibility / capture-area overflow / body clip 免疫）；
       z-index 必须压过 .iceberg-tier 的 hover:z-[9999]。
@@ -261,7 +261,7 @@
   }
 
   /* ===== FAB buttons ===== */
-  /* .fab-btn 样式唯一来源：src/components/iceberg/FloatingButtons.vue（非 scoped 样式） */
+  /* .fab-btn 样式唯一来源：src/components/v3/V3FloatingButtons.vue（模板 Tailwind 原子类 + scoped 样式） */
   /* 下方仅保留入场动画，不重复定义按钮本体 */
 
   /* ===== Content enter animations ===== */
@@ -294,12 +294,12 @@
     background: var(--color-modal-bg);
     border-radius: 16px 16px 0 0;
     padding: 0 20px calc(28px + env(safe-area-inset-bottom, 0px));
-    max-height: 70vh; overflow-y: auto; /* 与 IcebergApp 侧栏抽屉统一高度 */
+    max-height: 70vh; overflow-y: auto; /* 与侧栏抽屉统一高度 */
     transform: translateY(100%);
     transition: transform 0.35s var(--ease-out);
   }
   .sheet-panel.show { transform: translateY(0); }
-  /* 拖拽把手（共享模块）：MobileSheet 与 IcebergApp 侧栏抽屉共用（36×4 / var(--white-15)） */
+  /* 拖拽把手（共享模块）：V3EntryDialog 底部抽屉等共用（36×4 / var(--white-15)） */
   .sheet-handle {
     width: 36px; height: 4px;
     background: var(--white-15);

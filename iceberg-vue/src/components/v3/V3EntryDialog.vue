@@ -34,7 +34,7 @@ const dlgRef = ref<HTMLElement | null>(null)
 const bodyRef = ref<HTMLElement | null>(null)
 const commentSectionEl = ref<HTMLElement | null>(null)
 
-// 单实例交互状态（点赞 / 评论 / 收藏 / 复制标题与链接），经 ENTRY_IA_KEY 下发至 V2EntryBody / V2EntryActions
+// 单实例交互状态（点赞 / 评论 / 收藏 / 复制标题与链接），经 ENTRY_IA_KEY 下发至 EntryBody / EntryActions
 const itemId = toRef(() => activeItem.value?.id)
 const ia = useEntryInteractions(itemId, commentSectionEl)
 provide(ENTRY_IA_KEY, ia)

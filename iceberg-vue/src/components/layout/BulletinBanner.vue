@@ -2,7 +2,7 @@
 // BulletinBanner：全站顶部的公告条 —— 最新一条在进站时即可见（不因「已读」而隐藏，
 // 只有用户手动关闭才让位，判定见 lib/bulletins.ts 的 shouldShowBanner）。
 //
-// 视觉：**逐条照抄 V2FilterBar 的吸顶小丸**，不新造样式 ——
+// 视觉：**沿用原 V2 吸顶小丸的既有视觉**，不新造样式 ——
 //   外壳    = `.stuck .v2nav`（--v2-surface / --white-10 边 / --v2-r-lg / --v2-shadow-sm / --v2-blur）
 //   标签    = `.v2nav-tool` 排版 + `.v2bar-dot` 圆点
 //   日期    = `.v2nav-count`（tiny / 500 / white-30 / tabular-nums / .06em）

@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from '../../lib/useI18n'
-import { mulberry32 } from '../../lib/iceberg3d/prng'
 import { V3_CTX_KEY, type V3Item } from '../../lib/v3/keys'
 import { resolveV3Id } from '../../lib/v3/dataSource'
 import { buildCategoryShapeMap, DRIFT_SLOTS, hashSeed } from '../../lib/v3/wall'
@@ -43,27 +42,24 @@ const favIdSet = computed(() => new Set(favList.value.map((id) => resolveV3Id(ds
 const catShape = computed(() => buildCategoryShapeMap(ds.value.categoryColors))
 const newCutoff = computed(() => Date.now() / 1000 - NEW_MARK_WINDOW_DAYS * 86400)
 
-// 散落模式洗牌序表：仅在开启散落模式或总词条数变化时生成，避免懒加载分片水合导致页面跳动
-const scatterRank = ref<Map<string, number> | null>(null)
+// 散落模式洗牌序表：按「盐 + id」的哈希定序，而不是对当前已水合词条做整体洗牌。
+// 盐只在开启散落的那一刻生成一次；之后分片水合新增的词条只会按哈希插进序里，
+// 已渲染词条之间的相对顺序保持不变 —— 整面墙不会因为懒加载而跳动。
+const scatterSalt = ref(0)
 watch(
-  [scatter, () => ds.value.items.length],
-  ([isScatter, totalCount]) => {
-    if (!isScatter || totalCount === 0) {
-      scatterRank.value = null
-      return
-    }
-    const ids = ds.value.items.map((it) => it.id)
-    const rand = mulberry32(Math.floor(Math.random() * 0xffffffff))
-    for (let i = ids.length - 1; i > 0; i--) {
-      const j = Math.floor(rand() * (i + 1))
-      ;[ids[i], ids[j]] = [ids[j], ids[i]]
-    }
-    const rank = new Map<string, number>()
-    for (let i = 0; i < ids.length; i++) rank.set(ids[i], i)
-    scatterRank.value = rank
+  scatter,
+  (isScatter) => {
+    if (isScatter) scatterSalt.value = Math.floor(Math.random() * 0xffffffff) >>> 0
   },
   { immediate: true },
 )
+const scatterRank = computed<Map<string, number> | null>(() => {
+  if (!scatter.value || ds.value.items.length === 0) return null
+  const salt = scatterSalt.value
+  const rank = new Map<string, number>()
+  for (const it of ds.value.items) rank.set(it.id, hashSeed(`${salt}:${it.id}`))
+  return rank
+})
 
 interface WallTierSection {
   key: string
@@ -290,7 +286,12 @@ defineExpose({
     tooltipActiveId.value = id ? resolveV3Id(ds.value, id) : null
   },
   getEl,
-  getWall: () => (mountedIds.value.length > 0 ? { ids: mountedIds.value, scatter: scatter.value } : null),
+  // ids：已挂载进 DOM 的词条；order：完整渲染顺序（含尚未挂载的层），
+  // 供前后导航与深链使用，避免渐进挂载期间导航顺序与墙不一致。
+  getWall: () => {
+    const order = sourceTiers.value.flatMap((t) => t.items.map((it) => it.id))
+    return order.length > 0 ? { ids: mountedIds.value, order, scatter: scatter.value } : null
+  },
 })
 </script>
 
