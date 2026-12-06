@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { computed, inject, nextTick, onScopeDispose, ref, watch } from 'vue'
-import { useStore } from '@nanostores/vue'
 import { useI18n } from '../../lib/useI18n'
 import { useFadeInOnShow } from '../../lib/iceberg/useFadeInOnShow'
 import { buildCategoryShapeMap } from '../../lib/v3/wall'
@@ -22,7 +21,7 @@ const emit = defineEmits<{
 
 const { t } = useI18n()
 const v3Ctx = inject(V3_CTX_KEY, null)
-const cb = useStore(colorblindMode)
+const cb = colorblindMode
 const catShapes = computed(() => buildCategoryShapeMap(v3Ctx?.dataset.value.categoryColors || props.categoryColors || {}))
 const rootEl = ref<HTMLElement | null>(null)
 const teleported = useFadeInOnShow(() => !!props.view)
@@ -41,6 +40,7 @@ const dotStyle = computed(() => {
 })
 
 const tagsText = computed(() => (shown.value?.tags || []).join(' | '))
+const hydrating = computed(() => Boolean(shown.value?.id && v3Ctx?.isItemHydrating?.(shown.value.id)))
 
 let ro: ResizeObserver | null = null
 let raf = 0
@@ -139,8 +139,14 @@ defineExpose({ rootEl })
           </svg>
         </span>
       </p>
-      <p class="v2tip-desc" :class="{ 'tooltip-desc-empty': !shown.desc }">
-        <RichText inline :text="shown.desc || t('noDesc')" />
+      <p
+        class="v2tip-desc"
+        :class="{
+          'tooltip-desc-loading': !shown.desc && hydrating,
+          'tooltip-desc-empty': !shown.desc && !hydrating,
+        }"
+      >
+        <RichText inline :text="shown.desc || (hydrating ? t('loadingEntryDesc') : t('noDesc'))" />
       </p>
       <p v-if="tagsText" class="v2tip-tags">{{ tagsText }}</p>
     </div>
@@ -155,5 +161,6 @@ defineExpose({ rootEl })
 .v2tip-link { display: inline-flex; align-items: center; margin-left: 2px; color: var(--color-tooltip-meta); opacity: 0.75; vertical-align: 0; }
 .v2tip-link svg { display: block; }
 .v2tip-desc { margin: 0; font-size: var(--font-sm); line-height: 1.65; color: var(--color-tooltip-text); overflow-wrap: anywhere; }
+.tooltip-desc-loading { opacity: 0.65; }
 .v2tip-tags { margin: 8px 0 0; padding-top: 8px; border-top: 1px solid var(--color-tooltip-border); font-size: var(--font-tiny); color: var(--color-tooltip-meta); }
 </style>

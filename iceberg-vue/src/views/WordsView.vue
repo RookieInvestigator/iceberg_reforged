@@ -1,20 +1,6 @@
 <script lang="ts">
-import type {
-  CategoryStat as CachedCategoryStat,
-  ConstellationsLayoutResult as CachedSkyScene,
-  WordGraph as CachedWordGraph,
-} from '../lib/iceberg/wordGraph'
-
-interface CachedGraphBundle {
-  key: string
-  graph: CachedWordGraph
-  adj: Map<number, number[]>
-  ranked: number[]
-  categories: CachedCategoryStat[]
-  sky: CachedSkyScene
-}
-
-let cachedGraphBundle: CachedGraphBundle | null = null
+// 星图拓扑与布局已在构建期预计算并写入 /data/stars-graph.json，
+// dataLoader 单例 Promise 自动跨路由切换复用。
 </script>
 
 <script setup lang="ts">
@@ -22,9 +8,8 @@ let cachedGraphBundle: CachedGraphBundle | null = null
 //   - 100vw × 100dvh 广域深空星图画布，可平缓拖拽漫游、缩放与聚焦探索
 //   - 多维关联算法（副表抽词：地名 / 时间年代 / 核心名词 + 多分类 + 标签 + 手工关联）
 //   - 点击星点平滑居中并拉近关联星、点空白区域柔缓退出聚焦
-import { computed, nextTick, onActivated, onDeactivated, onMounted, onUnmounted, provide, ref, shallowRef, watch, watchEffect } from 'vue'
+import { computed, nextTick, onActivated, onDeactivated, onMounted, onUnmounted, provide, reactive, ref, shallowRef, watch, watchEffect } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { useStore } from '@nanostores/vue'
 import {
   Search,
   LocateFixed,
@@ -36,20 +21,29 @@ import {
   ChevronRight,
 } from '@lucide/vue'
 import { useI18n } from '../lib/useI18n'
-import { useIcebergDataSource } from '../lib/iceberg/useIcebergDataSource'
-import { toEntryView, MOBILE_BP, type EntryView } from '../lib/iceberg/entryView'
 import {
-  adjacencyOf,
-  buildGraph,
-  categoryDistribution,
-  computeConstellationsLayout,
-  rankNodesByDegree,
-  type CategoryStat,
-  type ConstellationsLayoutResult,
-  type EdgeReason,
-  type GraphEdge,
-  type GraphNode,
-  type WordGraph,
+  buildV3DatasetFromShards,
+  createEmptyV3Dataset,
+  getLoadedTierShards,
+  getShardLoadTick,
+  isTierShardLoaded,
+  isTierShardLoading,
+  loadStarsGraph,
+  loadTierShard,
+  loadWallIndex,
+  prefetchTierShard,
+} from '../lib/dataLoader'
+import type { WallIndexPayload } from '../lib/iceberg/compileDataset'
+import type { ContributorRecord, ExtraRecord, ReadingRecord } from '../lib/iceberg/appendix'
+import type { V3Dataset } from '../lib/v3/keys'
+import { toEntryView, MOBILE_BP, type EntryView } from '../lib/iceberg/entryView'
+import type {
+  CategoryStat,
+  ConstellationsLayoutResult,
+  EdgeReason,
+  GraphEdge,
+  GraphNode,
+  WordGraph,
 } from '../lib/iceberg/wordGraph'
 import {
   createWordGraphCanvas,
@@ -57,23 +51,44 @@ import {
   type WordGraphCanvasController,
 } from '../lib/iceberg/wordGraphCanvas'
 import { useEntryInteractions } from '../lib/useEntryInteractions'
-import { ENTRY_IA_KEY } from '../lib/iceberg/v2/keys'
+import {
+  CATEGORY_COLORS_KEY,
+  CONTRIBUTORS_MAP_KEY,
+  DEFAULT_COLOR_KEY,
+  ENTRY_IA_KEY,
+  EXTRA_MAP_KEY,
+  READING_MAP_KEY,
+  REFERENCES_MAP_KEY,
+  type ReferenceLink,
+} from '../lib/injectionKeys'
 import { prefersReducedMotion } from '../lib/motion'
 import { toPlainText } from '../lib/richText'
 import { applySeoMeta, resolveRouteSeo, SITE_NAME } from '../lib/seo'
 import { quoteStyle } from '../lib/settingsStore'
-import V2EntryBody from '../components/v2/V2EntryBody.vue'
-import V2EntryActions from '../components/v2/V2EntryActions.vue'
+import EntryBody from '../components/items/EntryBody.vue'
+import EntryActions from '../components/items/EntryActions.vue'
 import EntrySearchButton from '../components/items/EntrySearchButton.vue'
 
 const { t, lang } = useI18n()
 const route = useRoute()
 const router = useRouter()
-const qStyle = useStore(quoteStyle)
+const qStyle = quoteStyle
 const isDev = import.meta.env.DEV
-const { allItemsRaw, data, relatedMap, entitiesMap } = useIcebergDataSource()
 
-const itemMap = new Map(allItemsRaw.map((i) => [i.id, i]))
+const wallIndex = shallowRef<WallIndexPayload | null>(null)
+const v3Data = shallowRef<V3Dataset>(createEmptyV3Dataset())
+const referencesMap = reactive(new Map<string, ReferenceLink[]>())
+const readingMap = reactive(new Map<string, ReadingRecord[]>())
+const contributorsMap = reactive(new Map<string, ContributorRecord[]>())
+const extraMap = reactive(new Map<string, ExtraRecord[]>())
+const categoryColors = reactive<Record<string, string>>({})
+
+provide(REFERENCES_MAP_KEY, referencesMap)
+provide(READING_MAP_KEY, readingMap)
+provide(CONTRIBUTORS_MAP_KEY, contributorsMap)
+provide(EXTRA_MAP_KEY, extraMap)
+provide(CATEGORY_COLORS_KEY, categoryColors)
+provide(DEFAULT_COLOR_KEY, '#FFFFFF')
 
 const canvasEl = ref<HTMLCanvasElement | null>(null)
 const wrapEl = ref<HTMLElement | null>(null)
@@ -107,10 +122,10 @@ function setCommentEl(el: HTMLElement | null) {
 }
 
 const renderer = shallowRef<WordGraphCanvasController | null>(null)
-let idleTask = 0
 let resizeObserver: ResizeObserver | null = null
 let entrySwitchTimer = 0
 let entrySwitchRaf = 0
+let mountedActive = true
 
 const nodeIndex = computed(() => graph.value?.index ?? new Map<string, number>())
 
@@ -310,59 +325,87 @@ function focusSelectedOnCanvas(animate = true) {
   })
 }
 
-function graphCacheKey(): string {
-  const firstId = allItemsRaw[0]?.id ?? ''
-  const lastId = allItemsRaw[allItemsRaw.length - 1]?.id ?? ''
-  return `${qStyle.value}:${allItemsRaw.length}:${firstId}:${lastId}:${entitiesMap.size}:${relatedMap.size}`
+function syncReactiveMap<K, V>(target: Map<K, V>, source: Map<K, V>) {
+  for (const key of Array.from(target.keys())) {
+    if (!source.has(key)) target.delete(key)
+  }
+  for (const [key, val] of source) {
+    target.set(key, val)
+  }
 }
 
-function build() {
-  const key = graphCacheKey()
-  let bundle = cachedGraphBundle && cachedGraphBundle.key === key ? cachedGraphBundle : null
-  if (!bundle) {
-    const source = allItemsRaw.map((it) => ({
-      id: it.id,
-      title: it.title,
-      category: it.category,
-      categories: it.categories,
-      tags: it.tags,
-      tier: it.tier,
-      desc: (it as { desc?: string }).desc || '',
-    }))
-    const g = buildGraph(source, {
-      colorOf: (it) => data.categoryColors[it.category] || data.defaultColor,
-      explicitRelated: relatedMap,
-      entitiesMap,
+function syncDatasetFromShards() {
+  const wi = wallIndex.value
+  if (!wi) return
+  const ds = buildV3DatasetFromShards(wi, getLoadedTierShards(), qStyle.value)
+  v3Data.value = ds
+  for (const [k, v] of Object.entries(ds.categoryColors)) {
+    categoryColors[k] = v
+  }
+  syncReactiveMap(referencesMap, ds.references)
+  syncReactiveMap(readingMap, ds.reading)
+  syncReactiveMap(contributorsMap, ds.contributors)
+  syncReactiveMap(extraMap, ds.extra)
+
+  const g = graph.value
+  if (g) {
+    for (let i = 0; i < g.nodes.length; i++) {
+      const node = g.nodes[i]!
+      const item = ds.byId.get(node.id)
+      if (item && node.title !== item.title) {
+        node.title = item.title
+      }
+    }
+    renderer.value?.requestDraw()
+  }
+}
+
+function resolveEntryId(rawId: string): string | null {
+  const ds = v3Data.value
+  if (ds.byId.has(rawId)) return rawId
+  const aliased = ds.idAliases[rawId]
+  if (aliased && ds.byId.has(aliased)) return aliased
+  return null
+}
+
+function ensureItemShardLoaded(id: string) {
+  const item = v3Data.value.byId.get(id)
+  if (!item || isTierShardLoaded(item.tierIndex)) return
+  void loadTierShard(item.tierIndex)
+    .then(() => {
+      if (!mountedActive) return
+      syncDatasetFromShards()
     })
-    const adjacency = adjacencyOf(g)
-    const ranked = rankNodesByDegree(g)
-    const cats = categoryDistribution(g)
-    const sky = computeConstellationsLayout(g, adjacency)
-    bundle = { key, graph: g, adj: adjacency, ranked, categories: cats, sky }
-    cachedGraphBundle = bundle
-  }
-
-  graph.value = bundle.graph
-  adj.value = bundle.adj
-  rankedIndices.value = bundle.ranked
-  categories.value = bundle.categories
-  skyScene.value = bundle.sky
-  renderer.value?.setGraph(bundle.graph, bundle.ranked, bundle.sky)
-
-  if (currentId.value) {
-    focusSelectedOnCanvas(true)
-  }
+    .catch(() => {})
 }
 
-function scheduleBuild() {
-  if (cachedGraphBundle && cachedGraphBundle.key === graphCacheKey()) {
-    build()
-    return
-  }
-  if (typeof requestIdleCallback === 'function') {
-    idleTask = requestIdleCallback(() => build(), { timeout: 120 })
-  } else {
-    idleTask = window.setTimeout(build, 0)
+async function initStarsScene() {
+  try {
+    const [wi, bundle] = await Promise.all([loadWallIndex(), loadStarsGraph()])
+    if (!mountedActive) return
+    wallIndex.value = wi
+    graph.value = bundle.graph
+    adj.value = bundle.adj
+    rankedIndices.value = bundle.ranked
+    categories.value = bundle.categories
+    skyScene.value = bundle.sky
+
+    syncDatasetFromShards()
+    renderer.value?.setGraph(bundle.graph, bundle.ranked, bundle.sky)
+
+    const hashId = route.hash.replace(/^#/, '')
+    if (/^[a-f0-9]{8}$/.test(hashId)) {
+      const resolved = resolveEntryId(hashId)
+      if (resolved && currentId.value !== resolved) {
+        applyOpenEntry(resolved, resolved !== hashId)
+        return
+      }
+    }
+    if (currentId.value) {
+      focusSelectedOnCanvas(true)
+    }
+  } catch (err) {
+    console.warn('[WordsView] load stars data failed:', err)
   }
 }
 
@@ -411,15 +454,17 @@ function pushTrail(id: string) {
 }
 
 function applyOpenEntry(id: string, syncRoute: boolean) {
-  if (!itemMap.has(id)) return
-  currentId.value = id
+  const resolved = resolveEntryId(id)
+  if (!resolved) return
+  currentId.value = resolved
   syncedHoverId.value = null
   focusedLinkIdx.value = -1
   hovered.value = null
   categoryMenuOpen.value = false
-  pushTrail(id)
-  if (syncRoute && route.hash !== `#${id}`) {
-    void router.replace({ hash: `#${id}` })
+  pushTrail(resolved)
+  ensureItemShardLoaded(resolved)
+  if (syncRoute && route.hash !== `#${resolved}`) {
+    void router.replace({ hash: `#${resolved}` })
   }
   focusSelectedOnCanvas(true)
 }
@@ -458,14 +503,14 @@ function returnToMap() {
 const trailEntries = computed(() =>
   trailIds.value.slice(-4).map((id) => ({
     id,
-    title: itemMap.get(id)?.title || id,
+    title: v3Data.value.byId.get(id)?.title || id,
   })),
 )
 
 const currentView = computed<EntryView | null>(() => {
   const id = currentId.value
   if (!id) return null
-  const raw = itemMap.get(id)
+  const raw = v3Data.value.byId.get(id)
   if (!raw) return null
   const links = connectedStars.value
   return toEntryView(raw, {
@@ -474,6 +519,15 @@ const currentView = computed<EntryView | null>(() => {
     prevId: links[0]?.node.id ?? null,
     nextId: links[1]?.node.id ?? null,
   })
+})
+
+const currentHydrating = computed(() => {
+  getShardLoadTick()
+  const id = currentId.value
+  if (!id) return false
+  const raw = v3Data.value.byId.get(id)
+  if (!raw || raw.tierIndex < 0) return false
+  return !isTierShardLoaded(raw.tierIndex) && isTierShardLoading(raw.tierIndex)
 })
 
 function onNavigate(payload: { id: string; from?: string }) {
@@ -497,12 +551,19 @@ watch(currentView, (view) => {
   syncWordsSeo(view)
 })
 
+watch(qStyle, () => {
+  syncDatasetFromShards()
+})
+
 watch(
   () => route.hash,
   (hash) => {
     const id = hash.replace(/^#/, '')
-    if (/^[a-f0-9]{8}$/.test(id) && itemMap.has(id)) {
-      if (currentId.value !== id) applyOpenEntry(id, false)
+    if (/^[a-f0-9]{8}$/.test(id)) {
+      const resolved = resolveEntryId(id)
+      if (resolved && currentId.value !== resolved) {
+        applyOpenEntry(resolved, resolved !== id)
+      }
     } else if (!hash && currentId.value) {
       applyReturnToMap(false)
     }
@@ -615,11 +676,18 @@ function updateViewportFlags() {
 }
 
 onMounted(() => {
+  mountedActive = true
   updateViewportFlags()
   if (canvasEl.value && wrapEl.value) {
     const ctrl = createWordGraphCanvas(canvasEl.value, wrapEl.value, {
       onHoverChange(node) {
         hovered.value = node
+        if (node) {
+          const item = v3Data.value.byId.get(node.id)
+          if (item && !isTierShardLoaded(item.tierIndex)) {
+            prefetchTierShard(item.tierIndex)
+          }
+        }
       },
       onSelect(node) {
         openEntry(node.id)
@@ -631,7 +699,7 @@ onMounted(() => {
     ctrl.resize(false)
     renderer.value = ctrl
   }
-  scheduleBuild()
+  void initStarsScene()
   if (typeof ResizeObserver !== 'undefined' && wrapEl.value) {
     resizeObserver = new ResizeObserver(() => {
       updateViewportFlags()
@@ -659,8 +727,7 @@ onDeactivated(() => {
 })
 
 onUnmounted(() => {
-  if (typeof cancelIdleCallback === 'function') cancelIdleCallback(idleTask)
-  else window.clearTimeout(idleTask)
+  mountedActive = false
   window.clearTimeout(entrySwitchTimer)
   cancelAnimationFrame(entrySwitchRaf)
   resizeObserver?.disconnect()
@@ -897,7 +964,7 @@ onUnmounted(() => {
         :class="{ 'is-switching': entrySwitching }"
         @animationend="entrySwitching = false"
       >
-        <V2EntryBody :item="currentView" layout="card" @navigate="onNavigate" @comment-el="setCommentEl" />
+        <EntryBody :item="currentView" layout="card" :hydrating="currentHydrating" @navigate="onNavigate" @comment-el="setCommentEl" />
 
         <div v-if="currentDevEntities" class="cosmos-dev-entities">
           <div v-if="currentDevEntities.places.length" class="cosmos-dev-row">
@@ -956,7 +1023,7 @@ onUnmounted(() => {
       </div>
 
         <footer class="cosmos-panel-foot">
-          <V2EntryActions :item="currentView" layout="card" @navigate="onNavigate" />
+          <EntryActions :item="currentView" layout="card" @navigate="onNavigate" />
         </footer>
       </aside>
     </Transition>
@@ -1589,9 +1656,6 @@ onUnmounted(() => {
   min-width: 0;
   max-width: 100%;
 }
-.cosmos-panel-scroll :deep(.tip-anchor:not(.open) .tip-bubble) {
-  display: none;
-}
 .cosmos-panel-scroll :deep(.v2entry-body),
 .cosmos-panel-scroll :deep(.v2entry-desc),
 .cosmos-panel-scroll :deep(.rt),
@@ -1615,8 +1679,8 @@ onUnmounted(() => {
 }
 .cosmos-panel-scroll :deep(.meta-chip--tier),
 .cosmos-panel-scroll :deep(.meta-chip--category) {
-  border-radius: 4px;
-  padding: 1px 0.42rem;
+  border-radius: 999px;
+  padding: 1.5px 0.56rem;
 }
 .cosmos-panel-scroll :deep(.meta-chip--tier) {
   border-color: rgba(255, 255, 255, 0.08);

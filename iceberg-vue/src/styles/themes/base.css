@@ -39,6 +39,14 @@
   --tip-fg: #14161a;
   --tip-border: rgba(10, 12, 16, 0.16);
   --tip-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  --v2-r-sm: 8px;
+  --v2-r-md: 12px;
+  --v2-r-lg: 16px;
+  --v2-shadow-sm: 0 2px 16px -6px rgba(0, 0, 0, 0.4);
+  --v2-surface: rgba(8, 10, 14, 0.92);
+  --v2-blur: 14px;
+  --v2-on-bg: #f2f4f8;
+  --v2-on-fg: #0a0c10;
   --color-modal-bg: #111111;
   --color-scrollbar-thumb-hover: var(--white-40);
   --color-scrollbar-track: var(--white-10);

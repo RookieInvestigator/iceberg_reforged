@@ -220,6 +220,39 @@ function drawAstrolabeRing(ctx: CanvasRenderingContext2D, cx: number, cy: number
   ctx.stroke()
 }
 
+function traceTrimmedArcFast(
+  ctx: CanvasRenderingContext2D,
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+  bend: number,
+  trimA = 0,
+  trimB = 0,
+): void {
+  const dx = x2 - x1
+  const dy = y2 - y1
+  const dist = Math.hypot(dx, dy)
+  if (dist <= trimA + trimB + 2) return
+  const ux = dx / dist
+  const uy = dy / dist
+  const sx1 = x1 + ux * trimA
+  const sy1 = y1 + uy * trimA
+  const sx2 = x2 - ux * trimB
+  const sy2 = y2 - uy * trimB
+  if (Math.abs(bend) < 0.001) {
+    ctx.moveTo(sx1, sy1)
+    ctx.lineTo(sx2, sy2)
+    return
+  }
+  const sdx = sx2 - sx1
+  const sdy = sy2 - sy1
+  const cx = (sx1 + sx2) / 2 - sdy * bend
+  const cy = (sy1 + sy2) / 2 + sdx * bend
+  ctx.moveTo(sx1, sy1)
+  ctx.quadraticCurveTo(cx, cy, sx2, sy2)
+}
+
 /** 沿端点内缩（避免线条刺穿星核），绘制极细星座直线或柔和弧线 */
 function traceTrimmedArc(
   ctx: CanvasRenderingContext2D,
@@ -311,6 +344,33 @@ export function createWordGraphCanvas(
   let destroyed = false
 
   let selectedAnchorWorld: { idx: number; x: number; y: number } | null = null
+
+  // ── 空间哈希网格 + 预分配坐标 TypedArray + 字宽缓存 ──
+  const SPATIAL_CELL = 72
+  let spatialCols = 1
+  let spatialRows = 1
+  let spatialMinX = 0
+  let spatialMinY = 0
+  let spatialPw = 400
+  let spatialPh = 300
+  let spatialBuckets: number[][] = []
+  let nodeWrappedX = new Float32Array(0)
+  let nodeWrappedY = new Float32Array(0)
+  let nodeScreenX = new Float32Array(0)
+  let nodeScreenY = new Float32Array(0)
+  let arcAx = new Float32Array(0)
+  let arcAy = new Float32Array(0)
+  let arcBx = new Float32Array(0)
+  let arcBy = new Float32Array(0)
+  let arcVis = new Uint8Array(0)
+  const titleWidthCache = new Map<string, number>()
+
+  if (typeof document !== 'undefined' && 'fonts' in document && document.fonts?.ready) {
+    void document.fonts.ready.then(() => {
+      titleWidthCache.clear()
+      if (!destroyed && !paused) requestDraw()
+    })
+  }
 
   const ambientStars = createAmbientStars(240)
   const ambientLinks = createAmbientLinks(ambientStars)
@@ -993,6 +1053,57 @@ export function createWordGraphCanvas(
     }
   }
 
+  function rebuildSpatialBuffers() {
+    boundsCache = null
+    scrollCache = null
+    titleWidthCache.clear()
+    if (!graph || !skyScene) {
+      spatialBuckets = []
+      nodeWrappedX = new Float32Array(0)
+      nodeWrappedY = new Float32Array(0)
+      nodeScreenX = new Float32Array(0)
+      nodeScreenY = new Float32Array(0)
+      arcAx = new Float32Array(0)
+      arcAy = new Float32Array(0)
+      arcBx = new Float32Array(0)
+      arcBy = new Float32Array(0)
+      arcVis = new Uint8Array(0)
+      return
+    }
+    const n = graph.nodes.length
+    nodeWrappedX = new Float32Array(n)
+    nodeWrappedY = new Float32Array(n)
+    nodeScreenX = new Float32Array(n)
+    nodeScreenY = new Float32Array(n)
+
+    const m = skyScene.arcs.length
+    arcAx = new Float32Array(m)
+    arcAy = new Float32Array(m)
+    arcBx = new Float32Array(m)
+    arcBy = new Float32Array(m)
+    arcVis = new Uint8Array(m)
+
+    const box = contentBounds()
+    const { pw, ph } = scrollPeriod()
+    spatialMinX = box.minX
+    spatialMinY = box.minY
+    spatialPw = pw
+    spatialPh = ph
+    spatialCols = Math.max(1, Math.ceil(pw / SPATIAL_CELL))
+    spatialRows = Math.max(1, Math.ceil(ph / SPATIAL_CELL))
+    const total = spatialCols * spatialRows
+    spatialBuckets = Array.from({ length: total }, () => [])
+    const ps = skyScene.positions
+    for (let i = 0; i < ps.length; i++) {
+      const slot = ps[i]!
+      const ux = ((((slot.x - spatialMinX) % pw) + pw) % pw)
+      const uy = ((((slot.y - spatialMinY) % ph) + ph) % ph)
+      const cx = Math.min(spatialCols - 1, Math.floor((ux / pw) * spatialCols))
+      const cy = Math.min(spatialRows - 1, Math.floor((uy / ph) * spatialRows))
+      spatialBuckets[cy * spatialCols + cx]!.push(i)
+    }
+  }
+
   function hitTest(
     sx: number,
     sy: number,
@@ -1002,13 +1113,10 @@ export function createWordGraphCanvas(
     const world = screenToWorld(sx, sy)
     const padPx = pointerType === 'touch' ? 16 : 9
     const pad = padPx / view.scale
-    // 卷轴周期：命中判定必须用「回绕后的距离」，
-    // 否则只有 0 号副本的世界坐标能和指针位置对上 —— 表现为「只有中间那片能点」。
     const { pw, ph } = scrollPeriod()
     const nearX = (x: number) => wrapDelta(x - world.x, pw)
     const nearY = (y: number) => wrapDelta(y - world.y, ph)
 
-    // 聚焦模式下优先命中居中的主星及其已拉近屏幕的关联星实时位置
     if (pullTargetIdx !== null && pullTargetAnchor && focus.selectedIndex === pullTargetIdx) {
       const cdx = nearX(pullTargetAnchor.x)
       const cdy = nearY(pullTargetAnchor.y)
@@ -1052,8 +1160,9 @@ export function createWordGraphCanvas(
 
     let bestIdx: number | null = null
     let bestScore = Infinity
-    for (let i = 0; i < skyScene.positions.length; i++) {
-      const slot = skyScene.positions[i]!
+
+    const checkCandidate = (i: number) => {
+      const slot = skyScene!.positions[i]!
       const dx = nearX(slot.x)
       const dy = nearY(slot.y)
       const hitR =
@@ -1067,6 +1176,39 @@ export function createWordGraphCanvas(
         }
       }
     }
+
+    const maxHitR = 11 / view.scale + pad
+    const cellW = spatialPw / spatialCols
+    const cellH = spatialPh / spatialRows
+    const spanX = Math.ceil(maxHitR / Math.max(1, cellW))
+    const spanY = Math.ceil(maxHitR / Math.max(1, cellH))
+
+    if (
+      spatialBuckets.length > 0 &&
+      (2 * spanX + 1) < spatialCols &&
+      (2 * spanY + 1) < spatialRows
+    ) {
+      const ux = ((((world.x - spatialMinX) % spatialPw) + spatialPw) % spatialPw)
+      const uy = ((((world.y - spatialMinY) % spatialPh) + spatialPh) % spatialPh)
+      const cx0 = Math.min(spatialCols - 1, Math.floor((ux / spatialPw) * spatialCols))
+      const cy0 = Math.min(spatialRows - 1, Math.floor((uy / spatialPh) * spatialRows))
+      for (let dy = -spanY; dy <= spanY; dy++) {
+        const cy = (cy0 + dy + spatialRows) % spatialRows
+        const rowBase = cy * spatialCols
+        for (let dx = -spanX; dx <= spanX; dx++) {
+          const cx = (cx0 + dx + spatialCols) % spatialCols
+          const bucket = spatialBuckets[rowBase + cx]!
+          for (let bi = 0; bi < bucket.length; bi++) {
+            checkCandidate(bucket[bi]!)
+          }
+        }
+      }
+    } else {
+      for (let i = 0; i < skyScene.positions.length; i++) {
+        checkCandidate(i)
+      }
+    }
+
     if (bestIdx === null) return null
     const slot = skyScene.positions[bestIdx]!
     return {
@@ -1308,22 +1450,16 @@ export function createWordGraphCanvas(
     const toSx = (x: number) => (camX + wrapDelta(x - camX, pw)) * scale + ox
     const toSy = (y: number) => (camY + wrapDelta(y - camY, ph)) * scale + oy
 
-    /**
-     * 连线两端必须**成对**回绕：先定 A 的副本，再让 B 相对 A 取最短。
-     *
-     * 若两端各自取「离视口中心最近的副本」，在回绕分界处会出现一端选了屏幕左侧、
-     * 另一端选了屏幕右侧的情况 —— 一条本来两百单位的星座边被拉成横穿全屏的长线。
-     * 这就是「背景连接线有 bug」的成因；成对回绕后短边永远是短边。
-     */
-    const toArc = (ax: number, ay: number, bx: number, by: number) => {
-      const wxa = camX + wrapDelta(ax - camX, pw)
-      const wya = camY + wrapDelta(ay - camY, ph)
-      return {
-        ax: wxa * scale + ox,
-        ay: wya * scale + oy,
-        bx: (wxa + wrapDelta(bx - ax, pw)) * scale + ox,
-        by: (wya + wrapDelta(by - ay, ph)) * scale + oy,
-      }
+    // 预分配 TypedArray 批量填充节点环形回绕坐标与屏幕坐标，消除每帧对象分配
+    const nodeCount = g.nodes.length
+    for (let i = 0; i < nodeCount; i++) {
+      const slot = scene.positions[i]!
+      const wx = camX + wrapDelta(slot.x - camX, pw)
+      const wy = camY + wrapDelta(slot.y - camY, ph)
+      nodeWrappedX[i] = wx
+      nodeWrappedY[i] = wy
+      nodeScreenX[i] = wx * scale + ox
+      nodeScreenY[i] = wy * scale + oy
     }
 
     const isSelectedFocus = focus.selectedIndex !== null
@@ -1338,7 +1474,6 @@ export function createWordGraphCanvas(
     const effectiveCategory = focus.activeCategory ?? (filterMix > 0.01 ? cachedFilterCategory : null)
     const isFilterMode = filterMix > 0.01 && (effectiveMatched.size > 0 || Boolean(effectiveCategory))
 
-    // 可见范围：以视口中心为基准、按周期回绕后的世界半跨度
     const worldMargin = Math.max(180, 220 / scale)
     const visHalfW = w * 0.5 / scale + worldMargin
     const visHalfH = h * 0.5 / scale + worldMargin
@@ -1369,37 +1504,58 @@ export function createWordGraphCanvas(
 
     const zoomReveal = Math.max(0, Math.min(1, (scale - 0.85) / 0.75))
     const arcStrokeW = Math.max(0.75, Math.min(1.24, 0.96 * Math.sqrt(scale)))
-    /** 屏幕裁剪：整条边都在视口外才跳过（端点各自回绕后可能只剩一端可见） */
-    const offscreen = (ax: number, ay: number, bx: number, by: number) =>
-      Math.max(ax, bx) < -72 || Math.min(ax, bx) > w + 72 || Math.max(ay, by) < -72 || Math.min(ay, by) > h + 72
 
     const trimOf = (idx: number) => {
       const sc = scene.positions[idx]?.starClass
       return sc === 'primary' ? 7.2 : sc === 'sub' ? 4.6 : 3.0
     }
 
+    // 单遍连线投影与视口裁剪，结果写入预分配 TypedArray，避免每帧对象字面量分配
+    const arcCount = scene.arcs.length
+    for (let i = 0; i < arcCount; i++) {
+      const arc = scene.arcs[i]!
+      const pa = scene.positions[arc.a]!
+      const pb = scene.positions[arc.b]!
+      const wxa = nodeWrappedX[arc.a]!
+      const wya = nodeWrappedY[arc.a]!
+      const ax = nodeScreenX[arc.a]!
+      const ay = nodeScreenY[arc.a]!
+      const bx = (wxa + wrapDelta(pb.x - pa.x, pw)) * scale + ox
+      const by = (wya + wrapDelta(pb.y - pa.y, ph)) * scale + oy
+      if (
+        Math.max(ax, bx) < -72 ||
+        Math.min(ax, bx) > w + 72 ||
+        Math.max(ay, by) < -72 ||
+        Math.min(ay, by) > h + 72
+      ) {
+        arcVis[i] = 0
+        continue
+      }
+      arcVis[i] = 1
+      arcAx[i] = ax
+      arcAy[i] = ay
+      arcBx[i] = bx
+      arcBy[i] = by
+    }
+
     // 1. 星官弧形骨架线（亮银蓝柔光）与少量背景游离弧线
     ctx.save()
     if (!isFilterMode) {
-      // 1a. 背景少量关联弧线（轻柔贴附深空，全缩放可见，聚焦时随之退隐）
       const bgLineAlpha = (0.105 + zoomReveal * 0.045) * (1 - dimBlend * 0.74)
       if (bgLineAlpha > 0.015) {
         ctx.lineWidth = 0.58
         ctx.strokeStyle = `rgba(156, 198, 245, ${bgLineAlpha.toFixed(3)})`
         ctx.beginPath()
-        for (let i = 0; i < scene.arcs.length; i++) {
+        for (let i = 0; i < arcCount; i++) {
+          if (!arcVis[i]) continue
           const arc = scene.arcs[i]!
           if (arc.primary) continue
-          const pa = scene.positions[arc.a]!
-          const pb = scene.positions[arc.b]!
-          const pt = toArc(pa.x, pa.y, pb.x, pb.y)
-          if (offscreen(pt.ax, pt.ay, pt.bx, pt.by)) continue
-          traceTrimmedArc(
+          traceTrimmedArcFast(
             ctx,
-            pt.ax,
-            pt.ay,
-            pt.bx,
-            pt.by,
+            arcAx[i]!,
+            arcAy[i]!,
+            arcBx[i]!,
+            arcBy[i]!,
             arcBendOf(arc.a, arc.b, false),
             trimOf(arc.a),
             trimOf(arc.b),
@@ -1408,24 +1564,20 @@ export function createWordGraphCanvas(
         ctx.stroke()
       }
 
-      // 1b. 星座主骨架弧线：外层柔光 + 明亮主丝线，清晰勾勒星座天象轮廓
       if (dimBlend < 0.85) {
         ctx.lineWidth = arcStrokeW * 2.5
         ctx.strokeStyle = `rgba(168, 214, 255, ${(0.1 * (1 - dimBlend * 0.82)).toFixed(3)})`
         ctx.beginPath()
-        for (let i = 0; i < scene.arcs.length; i++) {
+        for (let i = 0; i < arcCount; i++) {
+          if (!arcVis[i]) continue
           const arc = scene.arcs[i]!
           if (!arc.primary) continue
-          const pa = scene.positions[arc.a]!
-          const pb = scene.positions[arc.b]!
-          const pt = toArc(pa.x, pa.y, pb.x, pb.y)
-          if (offscreen(pt.ax, pt.ay, pt.bx, pt.by)) continue
-          traceTrimmedArc(
+          traceTrimmedArcFast(
             ctx,
-            pt.ax,
-            pt.ay,
-            pt.bx,
-            pt.by,
+            arcAx[i]!,
+            arcAy[i]!,
+            arcBx[i]!,
+            arcBy[i]!,
             arcBendOf(arc.a, arc.b, true),
             trimOf(arc.a),
             trimOf(arc.b),
@@ -1438,19 +1590,16 @@ export function createWordGraphCanvas(
       ctx.lineWidth = arcStrokeW - (arcStrokeW - 0.65) * dimBlend
       ctx.strokeStyle = `rgba(212, 234, 255, ${baseArcAlpha.toFixed(3)})`
       ctx.beginPath()
-      for (let i = 0; i < scene.arcs.length; i++) {
+      for (let i = 0; i < arcCount; i++) {
+        if (!arcVis[i]) continue
         const arc = scene.arcs[i]!
         if (!arc.primary) continue
-        const pa = scene.positions[arc.a]!
-        const pb = scene.positions[arc.b]!
-        const pt = toArc(pa.x, pa.y, pb.x, pb.y)
-        if (offscreen(pt.ax, pt.ay, pt.bx, pt.by)) continue
-        traceTrimmedArc(
+        traceTrimmedArcFast(
           ctx,
-          pt.ax,
-          pt.ay,
-          pt.bx,
-          pt.by,
+          arcAx[i]!,
+          arcAy[i]!,
+          arcBx[i]!,
+          arcBy[i]!,
           arcBendOf(arc.a, arc.b, true),
           trimOf(arc.a),
           trimOf(arc.b),
@@ -1462,20 +1611,17 @@ export function createWordGraphCanvas(
       ctx.lineWidth = arcStrokeW + (0.6 - arcStrokeW) * filterMix
       ctx.strokeStyle = `rgba(186, 218, 252, ${unhitAlpha.toFixed(3)})`
       ctx.beginPath()
-      for (let i = 0; i < scene.arcs.length; i++) {
+      for (let i = 0; i < arcCount; i++) {
+        if (!arcVis[i]) continue
         const arc = scene.arcs[i]!
         if (!arc.primary) continue
         if (isHighlighted(arc.a) && isHighlighted(arc.b)) continue
-        const pa = scene.positions[arc.a]!
-        const pb = scene.positions[arc.b]!
-        const pt = toArc(pa.x, pa.y, pb.x, pb.y)
-        if (offscreen(pt.ax, pt.ay, pt.bx, pt.by)) continue
-        traceTrimmedArc(
+        traceTrimmedArcFast(
           ctx,
-          pt.ax,
-          pt.ay,
-          pt.bx,
-          pt.by,
+          arcAx[i]!,
+          arcAy[i]!,
+          arcBx[i]!,
+          arcBy[i]!,
           arcBendOf(arc.a, arc.b, true),
           trimOf(arc.a),
           trimOf(arc.b),
@@ -1487,19 +1633,16 @@ export function createWordGraphCanvas(
       ctx.lineWidth = 2.4
       ctx.strokeStyle = effectiveCategory ? `rgba(243, 210, 162, ${glowAlpha.toFixed(3)})` : `rgba(186, 224, 255, ${glowAlpha.toFixed(3)})`
       ctx.beginPath()
-      for (let i = 0; i < scene.arcs.length; i++) {
+      for (let i = 0; i < arcCount; i++) {
+        if (!arcVis[i]) continue
         const arc = scene.arcs[i]!
         if (!isHighlighted(arc.a) || !isHighlighted(arc.b)) continue
-        const pa = scene.positions[arc.a]!
-        const pb = scene.positions[arc.b]!
-        const pt = toArc(pa.x, pa.y, pb.x, pb.y)
-        if (offscreen(pt.ax, pt.ay, pt.bx, pt.by)) continue
-        traceTrimmedArc(
+        traceTrimmedArcFast(
           ctx,
-          pt.ax,
-          pt.ay,
-          pt.bx,
-          pt.by,
+          arcAx[i]!,
+          arcAy[i]!,
+          arcBx[i]!,
+          arcBy[i]!,
           arcBendOf(arc.a, arc.b, arc.primary),
           trimOf(arc.a),
           trimOf(arc.b),
@@ -1511,19 +1654,16 @@ export function createWordGraphCanvas(
       ctx.lineWidth = arcStrokeW + (1.08 - arcStrokeW) * filterMix
       ctx.strokeStyle = effectiveCategory ? `rgba(243, 210, 162, ${hitArcAlpha.toFixed(3)})` : `rgba(206, 232, 255, ${hitArcAlpha.toFixed(3)})`
       ctx.beginPath()
-      for (let i = 0; i < scene.arcs.length; i++) {
+      for (let i = 0; i < arcCount; i++) {
+        if (!arcVis[i]) continue
         const arc = scene.arcs[i]!
         if (!isHighlighted(arc.a) || !isHighlighted(arc.b)) continue
-        const pa = scene.positions[arc.a]!
-        const pb = scene.positions[arc.b]!
-        const pt = toArc(pa.x, pa.y, pb.x, pb.y)
-        if (offscreen(pt.ax, pt.ay, pt.bx, pt.by)) continue
-        traceTrimmedArc(
+        traceTrimmedArcFast(
           ctx,
-          pt.ax,
-          pt.ay,
-          pt.bx,
-          pt.by,
+          arcAx[i]!,
+          arcAy[i]!,
+          arcBx[i]!,
+          arcBy[i]!,
           arcBendOf(arc.a, arc.b, arc.primary),
           trimOf(arc.a),
           trimOf(arc.b),
@@ -1897,7 +2037,12 @@ export function createWordGraphCanvas(
       if (opts.bold) {
         ctx.font = '500 13px "Noto Sans SC", system-ui, -apple-system, sans-serif'
       }
-      const tw = ctx.measureText(node.title).width
+      const cacheKey = `${opts.bold ? '1' : '0'}:${node.title}`
+      let tw = titleWidthCache.get(cacheKey)
+      if (tw === undefined) {
+        tw = ctx.measureText(node.title).width
+        titleWidthCache.set(cacheKey, tw)
+      }
       const rightLimit = isSelectedFocus && w >= 1024 ? w - Math.min(396, w * 0.34) - 28 : w - 14
 
       let placeLeft =
@@ -2191,6 +2336,7 @@ export function createWordGraphCanvas(
       graph = nextGraph
       rankedIndices = ranked
       skyScene = sky
+      rebuildSpatialBuffers()
       userAdjustedCamera = false
       selectedAnchorWorld = null
       centerShiftFrom = null

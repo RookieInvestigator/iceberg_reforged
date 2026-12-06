@@ -1,4 +1,4 @@
-import { atom, computed } from 'nanostores'
+import { atom, computed } from '../reactiveAtom'
 import {
   fontSize, floatMode, detailMode, filterMode, immersiveMode, showRandomBtn,
   sortMode, bgMode, favorites, readItems, showReadMark, showTrail, showNewMark,

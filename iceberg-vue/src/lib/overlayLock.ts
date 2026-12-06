@@ -10,7 +10,7 @@
  * 1432 词条全量重排，弹窗打开瞬间的卡顿主因之一）。加锁时给 body 补偿
  * 等宽 padding-right，视口宽度不变，reflow 范围缩到最小。
  */
-import { atom } from 'nanostores'
+import { atom } from './reactiveAtom'
 
 export const overlayActive = atom(false)
 

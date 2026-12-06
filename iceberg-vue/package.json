@@ -6,7 +6,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite --port 3000 --host 0.0.0.0",
-    "build": "npm run typecheck && vite build",
+    "build": "npm run typecheck && NODE_ENV=production vite build",
     "preview": "vite preview",
     "test": "vitest run",
     "typecheck": "vue-tsc --noEmit -p tsconfig.app.json",
@@ -14,13 +14,11 @@
   },
   "dependencies": {
     "@lucide/vue": "^1.28.0",
-    "@nanostores/vue": "^1.1.0",
     "@supabase/supabase-js": "^2.110.8",
     "@tailwindcss/vite": "^4.3.0",
     "@tweenjs/tween.js": "^25.0.0",
     "@vueuse/core": "^15.0.0",
     "fuse.js": "^7.3.0",
-    "nanostores": "^0.11.3",
     "pinyin-match": "^1.2.10",
     "qrcode": "^1.5.4",
     "tailwindcss": "^4.3.0",

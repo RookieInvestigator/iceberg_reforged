@@ -66,35 +66,5 @@
   `iceberg-vue/package-lock.json` 单一来源负责——该 lock 含全部平台的 rollup
   原生包条目，本地 Windows 与 CI Linux 均验证通过。
 - **全库清理「模仿 / 借鉴」类注释**：溯源表述全部改写为独立陈述，功能与行为零改动。
-- **`.gitignore` 收紧**：`.tmp-*` 统一覆盖临时文件与目录，交付物快照 zip（含编号副本）不入库。
-- 636 个单测全绿。
-
-## v6.1.0 — 2026-12-04 — SEO 运行时统一层 · 背景游离丝线 · 减弱动效开关
-
-### SEO
-
-- 新增 `src/lib/seo.ts`：把 title / description / canonical / og / twitter / robots
-  的组装与写入收敛为单一入口（`resolveRouteSeo` + `applySeoMeta`），路由 `afterEach`
-  只调这一处；描述统一折叠空白并裁到 150 字。
-- 预渲染同步升级：每页输出互不相同的 og:title / og:description / twitter 卡片，
-  首页与 /category 页补 JSON-LD（CollectionPage + ItemList + Breadcrumb）；
-  构建期额外写出 `dist/rss.xml`（频道 + 15 个分类聚合更新）。
-- 词条详情打开时同步更新页面 title / description / canonical，关闭后复原。
-- `index.html` 移除写死的 og/twitter 标题描述（改由运行时与预渲染按页注入），
-  新增 `og:image:alt`、`twitter:image:alt`、RSS `alternate` 链接。
-- 构建收尾给已预渲染静态正文的 HTML 移除加载遮罩（`prerender-unshield`），
-  首帧即可见正文。
-- `_headers` 为 `/assets/*` 与 `/fonts/*` 加一年 immutable 缓存。
-
-### 词条星图
-
-- 恢复少量**背景游离丝线**（`primary: false`）：只连 42–460 距离区间内的中近距高亲和边，
-  每节点最多 2 条、总数上限为节点数的 14%（最多 135 条），并沿用成对回绕与裁剪，
-  不会横穿全屏；星图细节层次更丰富而不过量。
-- 详情面板与链接区滚动容器独立，切词条时复位到顶部；键盘可在关联星标间移动高亮。
-
-### 减弱动效
-
-- 新增**站点级减弱动效开关**（设置项 `reducedMotion`，持久化），与系统
-  `prefers-reduced-motion` 取并集：开启后 `html[data-motion="reduce"]`
-  全局生效，3D 自动旋转、相机飞行与 CSS 动画一并收敛。
+- **`.gitignore` 收紧**：`.tmp-*/` 统一覆盖临时目录，交付物快照 zip 不入库。
+- 631 个单测全绿。

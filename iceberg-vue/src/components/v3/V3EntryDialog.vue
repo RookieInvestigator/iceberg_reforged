@@ -1,17 +1,16 @@
 <script setup lang="ts">
 import { computed, inject, nextTick, onBeforeUnmount, onMounted, provide, ref, toRef, watch } from 'vue'
 import { useMediaQuery, useResizeObserver } from '@vueuse/core'
-import { useStore } from '@nanostores/vue'
 import { ChevronLeft, ChevronRight, X } from '@lucide/vue'
 import { useI18n } from '../../lib/useI18n'
 import { lockOverlay } from '../../lib/overlayLock'
 import { v2DetailSurface } from '../../lib/v3/store'
 import { useEntryInteractions } from '../../lib/useEntryInteractions'
-import { useSwipeNav } from '../../lib/iceberg/v2/useSwipeNav'
-import { ENTRY_IA_KEY } from '../../lib/iceberg/v2/keys'
+import { useSwipeNav } from '../../lib/useSwipeNav'
+import { ENTRY_IA_KEY } from '../../lib/injectionKeys'
 import { V3_CTX_KEY } from '../../lib/v3/keys'
-import V2EntryBody from '../v2/V2EntryBody.vue'
-import V2EntryActions from '../v2/V2EntryActions.vue'
+import EntryBody from '../items/EntryBody.vue'
+import EntryActions from '../items/EntryActions.vue'
 import EntrySearchButton from '../items/EntrySearchButton.vue'
 import MirrorText from '../ui/MirrorText.vue'
 
@@ -20,7 +19,7 @@ if (!_ctx) throw new Error('[V3EntryDialog] 缺少 V3_CTX_KEY')
 const ctx = _ctx
 
 const { t } = useI18n()
-const surf = useStore(v2DetailSurface)
+const surf = v2DetailSurface
 const isMobile = useMediaQuery('(max-width: 1023px)')
 const layoutMode = computed<'card' | 'sheet'>(() => (isMobile.value ? 'sheet' : 'card'))
 const view = computed(() => ctx.activeView.value)
@@ -29,6 +28,7 @@ const view = computed(() => ctx.activeView.value)
 const shown = ref(false)
 const cachedView = ref(view.value)
 const activeItem = computed(() => view.value ?? cachedView.value)
+const hydrating = computed(() => Boolean(activeItem.value?.id && ctx.isItemHydrating?.(activeItem.value.id)))
 
 const dlgRef = ref<HTMLElement | null>(null)
 const bodyRef = ref<HTMLElement | null>(null)
@@ -308,14 +308,14 @@ function onDialogKeydown(e: KeyboardEvent) {
 
             <div ref="swipeEl" class="v3-dlg-swipe">
               <div ref="bodyRef" class="v3-dlg-body no-scrollbar" @scroll="onBodyScroll">
-                <V2EntryBody :item="activeItem" :layout="layoutMode" @navigate="({ id, from }) => ctx.openEntryDialog(id, from ?? activeItem?.id)" @comment-el="setCommentEl" />
+                <EntryBody :item="activeItem" :layout="layoutMode" :hydrating="hydrating" @navigate="({ id, from }) => ctx.openEntryDialog(id, from ?? activeItem?.id)" @comment-el="setCommentEl" />
               </div>
             </div>
             <div v-show="canScroll && !atBottom" class="v3-dlg-fade" aria-hidden="true" />
           </div>
 
           <footer class="v3-dlg-foot v2-dock">
-            <V2EntryActions :item="activeItem" :layout="layoutMode" @navigate="({ id, from }) => ctx.openEntryDialog(id, from ?? activeItem?.id)" />
+            <EntryActions :item="activeItem" :layout="layoutMode" @navigate="({ id, from }) => ctx.openEntryDialog(id, from ?? activeItem?.id)" />
           </footer>
         </div>
       </div>
@@ -346,8 +346,8 @@ function onDialogKeydown(e: KeyboardEvent) {
   display: flex;
   align-items: center;
   gap: 0.5rem;
-  padding: 0.875rem 1.375rem 0.75rem;
-  border-bottom: 1px solid var(--white-08);
+  padding: 0.72rem 1.25rem 0.62rem;
+  border-bottom: 1px solid var(--white-06);
   flex-shrink: 0;
 }
 .v3-dlg-title-btn {
@@ -376,8 +376,8 @@ function onDialogKeydown(e: KeyboardEvent) {
 .v3-dlg-x {
   display: grid;
   place-items: center;
-  width: 32px;
-  height: 32px;
+  width: 30px;
+  height: 30px;
   border: none;
   border-radius: var(--v3-r-sm);
   background: transparent;
@@ -410,10 +410,11 @@ function onDialogKeydown(e: KeyboardEvent) {
 .v3-dlg-body {
   flex: 1;
   min-height: 0;
+  overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
   -webkit-overflow-scrolling: touch;
-  padding: 0.875rem 1.375rem 1.25rem;
+  padding: 0.75rem 1.25rem 1.05rem;
 }
 .v3-dlg-fade {
   position: absolute;
@@ -448,7 +449,7 @@ function onDialogKeydown(e: KeyboardEvent) {
   .v3-dlg-close { display: none; }
   .v3-dlg-head {
     align-items: center;
-    padding: 0.15rem 1.125rem 0.5rem;
+    padding: 0.15rem 1rem 0.45rem;
     border-bottom-color: var(--white-05);
   }
   .v3-dlg-title-btn {
@@ -458,7 +459,7 @@ function onDialogKeydown(e: KeyboardEvent) {
     margin-right: -10px;
   }
   .v3-dlg-body {
-    padding: 0.75rem 1.125rem 1.125rem;
+    padding: 0.625rem 1rem 0.9rem;
   }
 }
 </style>

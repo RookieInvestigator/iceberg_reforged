@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { getShortMap, parseSections, segmentDesc, stripMdEm, normalizeDesc, splitParagraphs, hrefKind } from './handbook'
+import handbookRaw from '../data/handbook.md?raw'
+import meta from '../data/meta.json'
+import { getShortMap, linkifyHandbookTerms, parseSections, segmentDesc, stripMdEm, normalizeDesc, splitParagraphs, hrefKind, type HandbookTermTarget } from './handbook'
 
 const MD = [
   '# 术语表',
@@ -184,5 +186,62 @@ describe('segmentDesc 链接', () => {
 
   it('stripMdEm 把链接还原为显示文字', () => {
     expect(stripMdEm('见[维基](https://a.example)')).toBe('见维基')
+  })
+})
+
+describe('linkifyHandbookTerms 术语互链', () => {
+  const TARGETS: HandbookTermTarget[] = [
+    { name: '真实犯罪・事故', tab: 'criteria' },
+    { name: '会道门・秘密结社・新宗教运动・邪教', tab: 'criteria' },
+    { name: '冰山图', tab: 'concepts' },
+    { name: '兔子洞', tab: 'concepts' },
+    { name: 'ARG', tab: 'criteria' },
+  ]
+
+  it('把匹配的 ==词条== 与别名转为高亮深链，并跳过自身', () => {
+    const out = linkifyHandbookTerms(
+      '若属于==邪教组织==，则划入==真实犯罪・事故==；这是==普通强调==。',
+      '民俗・信仰・方术',
+      TARGETS,
+    )
+    expect(out).toContain('==[邪教组织](/handbook?tab=criteria&term=%E4%BC%9A%E9%81%93%E9%97%A8%E3%83%BB%E7%A7%98%E5%AF%86%E7%BB%93%E7%A4%BE%E3%83%BB%E6%96%B0%E5%AE%97%E6%95%99%E8%BF%90%E5%8A%A8%E3%83%BB%E9%82%AA%E6%95%99)==')
+    expect(out).toContain('==[真实犯罪・事故](/handbook?tab=criteria&term=%E7%9C%9F%E5%AE%9E%E7%8A%AF%E7%BD%AA%E3%83%BB%E4%BA%8B%E6%95%85)==')
+    expect(out).toContain('==普通强调==')
+  })
+
+  it('跳过正文中的 冰山图 与 中文兔子洞冰山图 等通用/自指词，只对有效术语首次互链', () => {
+    const out = linkifyHandbookTerms(
+      '在中文兔子洞冰山图中，常见ARG概念（ARG第二次不重复加链）如跌入兔子洞；这张冰山图与[原链接](https://example.com/ARG)不受影响；TARGET不误命中。',
+      '某词条',
+      TARGETS,
+    )
+    expect(out).toContain('在中文兔子洞冰山图中')
+    expect(out).toContain('这张冰山图')
+    expect(out).toContain('[ARG](/handbook?tab=criteria&term=ARG)')
+    expect(out).toContain('（ARG第二次不重复加链）')
+    expect(out).toContain('[兔子洞](/handbook?tab=concepts&term=%E5%85%94%E5%AD%90%E6%B4%9E)')
+    expect(out).toContain('[原链接](https://example.com/ARG)')
+    expect(out).toContain('TARGET不误命中')
+  })
+
+  it('不会对自身标题生成自链', () => {
+    const out = linkifyHandbookTerms('关于冰山图与==冰山图==的说明', '冰山图', TARGETS)
+    expect(out).toBe('关于冰山图与==冰山图==的说明')
+  })
+})
+
+describe('handbook.md 划定标准短版摘要覆盖', () => {
+  it('全部分类与 tag 都具备简明 `> ` 短版且保留完整手册正文', () => {
+    const shorts = getShortMap(handbookRaw)
+    const criteria = parseSections(handbookRaw).get('划定标准') || {}
+    const terms = [...Object.keys(meta.categoryColors), ...Object.values(meta.tagMap)]
+
+    for (const term of terms) {
+      const short = shorts[term]
+      expect(short, `缺少短版摘要: ${term}`).toBeTruthy()
+      expect(short.length, `短版过长: ${term}`).toBeLessThanOrEqual(55)
+      expect(criteria[term], `缺少完整释义: ${term}`).toBeTruthy()
+      expect(criteria[term]).not.toContain(short)
+    }
   })
 })

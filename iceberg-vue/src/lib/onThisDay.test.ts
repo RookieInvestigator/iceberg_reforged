@@ -1,14 +1,25 @@
 import { describe, expect, it } from 'vitest'
+import csvRaw from '../data/on-this-day.csv?raw'
+import idIndex from '../data/id-index.json'
+import { parseCSV } from './csv'
 import {
   buildCalendarCells,
+  buildOnThisDayItemMap,
+  formatAnniversaryLabel,
+  formatEventFullDate,
   formatMMDDLabel,
   formatYearHeading,
   formatYearShort,
   getAdjacentRecordedDate,
+  getDaysInCalendarMonth,
+  getEventAnniversary,
   getMonthChronicleGroups,
   getSortedRecordedDates,
   groupEventsByYear,
+  normalizeOnThisDayEvents,
+  parseDateJumpInput,
   parseDateParam,
+  pickPrimaryItemEvent,
   searchOnThisDayEvents,
   sortEventsByYearDesc,
   toMMDD,
@@ -38,6 +49,22 @@ describe('onThisDay helpers', () => {
     expect(parseDateParam('13-01', 2026)).toBeNull()
     expect(parseDateParam('bad', 2026)).toBeNull()
     expect(toMMDD(mar15!)).toBe('03-15')
+  })
+
+  it('parses flexible user date jump inputs and returns month day counts', () => {
+    expect(parseDateJumpInput('7-4')).toBe('07-04')
+    expect(parseDateJumpInput('07/27')).toBe('07-27')
+    expect(parseDateJumpInput('12.3')).toBe('12-03')
+    expect(parseDateJumpInput('7月4日')).toBe('07-04')
+    expect(parseDateJumpInput('0229')).toBe('02-29')
+    expect(parseDateJumpInput('2024-02-29')).toBe('02-29')
+    expect(parseDateJumpInput('1994年9月18日')).toBe('09-18')
+    expect(parseDateJumpInput('02-30')).toBeNull()
+    expect(parseDateJumpInput('火星')).toBeNull()
+
+    expect(getDaysInCalendarMonth(2)).toBe(29)
+    expect(getDaysInCalendarMonth(4)).toBe(30)
+    expect(getDaysInCalendarMonth(12)).toBe(31)
   })
 
   it('sorts and groups events by year descending with BCE and unknown handled', () => {
@@ -87,5 +114,81 @@ describe('onThisDay helpers', () => {
     expect(buildCalendarCells(2026, 10)).toHaveLength(35)
     expect(formatMMDDLabel('11-24', 'zh')).toBe('11月24日')
     expect(formatMMDDLabel('11-24', 'en')).toBe('Nov 24')
+  })
+
+  it('formats full event date (year + month + day) per locale', () => {
+    expect(formatEventFullDate('12-01', '1994', 'zh')).toBe('1994年12月1日')
+    expect(formatEventFullDate('12-01', '1994', 'ja')).toBe('1994年12月1日')
+    expect(formatEventFullDate('12-01', '1994', 'en')).toBe('Dec 1, 1994')
+    expect(formatEventFullDate('03-15', '-44', 'zh')).toBe('公元前44年3月15日')
+    expect(formatEventFullDate('03-15', '-44', 'en')).toBe('Mar 15, 44 BCE')
+    expect(formatEventFullDate('08-21', '', 'zh')).toBe('8月21日')
+  })
+
+  it('computes event anniversaries strictly for decadal milestones (10, 20, 30...) with today match and BCE', () => {
+    const ref = new Date(2026, 11, 3) // 2026-12-03
+    const today30 = getEventAnniversary('12-03', '1996', ref)
+    expect(today30).toEqual({ years: 30, isExactToday: true })
+    expect(formatAnniversaryLabel(today30, 'zh')).toBe('今日 30 周年')
+    expect(formatAnniversaryLabel(today30, 'en')).toBe('30th anniv. today')
+    expect(formatAnniversaryLabel(today30, 'ja')).toBe('今日で30周年')
+
+    const decadal = getEventAnniversary('12-01', '1996', ref)
+    expect(decadal).toEqual({ years: 30, isExactToday: false })
+    expect(formatAnniversaryLabel(decadal, 'zh')).toBe('30 周年')
+    expect(formatAnniversaryLabel(decadal, 'en')).toBe('30th anniv.')
+    expect(formatAnniversaryLabel(decadal, 'ja')).toBe('30周年')
+
+    // 非整十年（如 5/25/32/42/75 周年）一律不提示
+    expect(getEventAnniversary('12-03', '1984', ref)).toBeNull() // 42y
+    expect(getEventAnniversary('12-01', '2021', ref)).toBeNull() // 5y
+    expect(getEventAnniversary('12-01', '2001', ref)).toBeNull() // 25y
+    expect(getEventAnniversary('12-01', '1994', ref)).toBeNull() // 32y
+
+    expect(getEventAnniversary('03-15', '-75', ref)).toEqual({ years: 2100, isExactToday: false })
+    expect(getEventAnniversary('03-15', '-44', ref)).toBeNull() // 2069y
+    expect(getEventAnniversary('12-03', '2026', ref)).toBeNull()
+    expect(getEventAnniversary('08-21', '', ref)).toBeNull()
+  })
+
+  it('builds item reverse lookup map and prioritizes today event', () => {
+    const events: OnThisDayEvent[] = [
+      { date: '05-10', year: '1990', title: '旧事件', desc: '', link: '', item: 'x1' },
+      { date: '12-03', year: '2001', title: '今日事件', desc: '', link: '', item: 'x1' },
+      { date: '01-01', year: '2005', title: '无绑定', desc: '', link: '', item: '' },
+    ]
+    const map = buildOnThisDayItemMap(events)
+    expect(map.size).toBe(1)
+    expect(pickPrimaryItemEvent(map.get('x1'), '12-03')).toMatchObject({
+      isToday: true,
+      event: { title: '今日事件' },
+    })
+    expect(pickPrimaryItemEvent(map.get('x1'), '12-04')).toMatchObject({
+      isToday: false,
+      event: { title: '今日事件' }, // year 2001 > 1990
+    })
+  })
+})
+
+describe('on-this-day.csv integrity', () => {
+  const events = normalizeOnThisDayEvents(parseCSV(csvRaw))
+  const validIds = new Set(Object.keys(idIndex as Record<string, unknown>))
+
+  it('contains valid dates in MM-DD order, non-empty titles, and valid linked item IDs', () => {
+    expect(events.length).toBeGreaterThanOrEqual(300)
+    for (let i = 0; i < events.length; i++) {
+      const ev = events[i]
+      expect(parseDateParam(ev.date, 2024), `无效日期: ${ev.date} (${ev.title})`).not.toBeNull()
+      expect(ev.title.trim().length, `空标题: ${ev.date}`).toBeGreaterThan(0)
+      if (ev.year) {
+        expect(/^-?\d+$/.test(ev.year), `无效年份: ${ev.year} (${ev.title})`).toBe(true)
+      }
+      if (ev.item) {
+        expect(validIds.has(ev.item), `无效词条 ID ${ev.item} (${ev.title})`).toBe(true)
+      }
+      if (i > 0) {
+        expect(events[i - 1].date <= ev.date, `日期未升序: ${events[i - 1].date} > ${ev.date}`).toBe(true)
+      }
+    }
   })
 })

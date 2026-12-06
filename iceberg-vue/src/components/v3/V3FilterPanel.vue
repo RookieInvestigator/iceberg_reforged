@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { computed, inject, ref } from 'vue'
-import { useStore } from '@nanostores/vue'
 import PinyinMatch from 'pinyin-match'
 import { Search } from '@lucide/vue'
 import { useI18n } from '../../lib/useI18n'
@@ -17,16 +16,21 @@ if (!ctx) throw new Error('[V3FilterPanel] 缺少 V3_CTX_KEY')
 
 const { t } = useI18n()
 
-const cats = useStore(activeCategories)
-const tags = useStore(activeTags)
-const tagMode = useStore(tagFilterMode)
-const hideCats = useStore(hiddenCategories)
-const hideTags = useStore(hiddenTags)
-const special = useStore(specialFilter)
-const favOnly = useStore(favFilter)
-const sMode = useStore(searchMode)
-const fMode = useStore(searchFuzzyMode)
-const cb = useStore(colorblindMode)
+const cats = activeCategories
+const tags = activeTags
+const tagMode = tagFilterMode
+const hideCats = hiddenCategories
+const hideTags = hiddenTags
+const special = specialFilter
+const favOnly = favFilter
+const sMode = searchMode
+const fMode = searchFuzzyMode
+const cb = colorblindMode
+const setTagFilterMode = tagFilterMode.set
+const setSpecialFilter = specialFilter.set
+const setFavFilter = favFilter.set
+const setSearchMode = searchMode.set
+const setSearchFuzzyMode = searchFuzzyMode.set
 
 const tagQuery = ref('')
 
@@ -136,7 +140,7 @@ const specialPills: Array<{ key: string; labelKey: string }> = [
           type="button"
           class="v3-nav-tool v3-tag-mode-btn"
           :aria-pressed="tagMode === 'AND'"
-          @click="tagFilterMode.set(tagMode === 'OR' ? 'AND' : 'OR')"
+          @click="setTagFilterMode(tagMode === 'OR' ? 'AND' : 'OR')"
         >{{ tagMode }}</button>
       </div>
       <div class="v3-bar-grid">
@@ -166,13 +170,13 @@ const specialPills: Array<{ key: string; labelKey: string }> = [
           type="button"
           class="v3-bar-pill"
           :class="{ on: special === p.key }"
-          @click="specialFilter.set(special === p.key ? 'all' : p.key)"
+          @click="setSpecialFilter(special === p.key ? 'all' : p.key)"
         >{{ t(p.labelKey) }}</button>
         <button
           type="button"
           class="v3-bar-pill"
           :class="{ on: favOnly }"
-          @click="favFilter.set(!favOnly)"
+          @click="setFavFilter(!favOnly)"
         >{{ favOnly ? '★ ' + t('unfavorite') : '☆ ' + t('favorite') }}</button>
       </div>
     </section>
@@ -185,14 +189,14 @@ const specialPills: Array<{ key: string; labelKey: string }> = [
           class="v3-bar-pill"
           :class="{ on: sMode === 'full' }"
           :aria-pressed="sMode === 'full'"
-          @click="searchMode.set(sMode === 'full' ? 'title' : 'full')"
+          @click="setSearchMode(sMode === 'full' ? 'title' : 'full')"
         >{{ sMode === 'full' ? t('searchFullText') : t('searchTitleOnly') }}</button>
         <button
           type="button"
           class="v3-bar-pill"
           :class="{ on: fMode === 'fuzzy' }"
           :aria-pressed="fMode === 'fuzzy'"
-          @click="searchFuzzyMode.set(fMode === 'fuzzy' ? 'exact' : 'fuzzy')"
+          @click="setSearchFuzzyMode(fMode === 'fuzzy' ? 'exact' : 'fuzzy')"
         >{{ fMode === 'fuzzy' ? t('searchFuzzy') : t('searchExact') }}</button>
       </div>
     </section>

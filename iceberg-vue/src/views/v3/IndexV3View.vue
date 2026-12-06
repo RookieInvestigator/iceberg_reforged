@@ -2,18 +2,17 @@
 import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, provide, ref, shallowRef, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useEventListener } from '@vueuse/core'
-import { useStore } from '@nanostores/vue'
 
 import { formatUnixDate } from '../../lib/data'
 import { toPlainText } from '../../lib/richText'
 import { applySeoMeta, resolveRouteSeo, SITE_NAME } from '../../lib/seo'
 import { useI18n } from '../../lib/useI18n'
-import { FILTER_VISIBLE_KEY } from '../../lib/injectionKeys'
-import { TRAIL_KEY } from '../../lib/iceberg/v2/keys'
+import { FILTER_VISIBLE_KEY, TRAIL_KEY } from '../../lib/injectionKeys'
 import { resolvePresenter, type EntryView } from '../../lib/iceberg/entryView'
 import { pickLinks } from '../../lib/iceberg/entryLinks'
 import { decodeTrail, encodeTrail, useTrail } from '../../lib/iceberg/useTrail'
 import { resolveV3Id, useV3Data } from '../../lib/v3/dataSource'
+import { isTierShardLoaded } from '../../lib/dataLoader'
 import { useV3Search } from '../../lib/v3/search'
 import { useV3Filter } from '../../lib/v3/filter'
 import { createV3EntryViewFactory, createV3TooltipView, pickRandom } from '../../lib/v3/entryView'
@@ -46,7 +45,18 @@ const V3Shortcuts = defineAsyncComponent(() => import('../../components/v3/V3Sho
 const { t } = useI18n()
 const route = useRoute()
 
-const { dataset, itemsRef } = useV3Data()
+const {
+  dataset,
+  itemsRef,
+  loaded,
+  loading,
+  loadError,
+  initPromise,
+  retryLoad: retryDataLoad,
+  prefetchTier,
+  ensureItemHydrated,
+  isItemHydrating,
+} = useV3Data()
 const search = useV3Search(() => itemsRef.value)
 const { result: filterResult, isFiltered } = useV3Filter(
   () => itemsRef.value,
@@ -63,20 +73,20 @@ const showOnThisDay = ref(false)
 
 const { trail, push: trailPush, reset: trailReset, surface: trailSurface } = useTrail()
 provide(TRAIL_KEY, { trail })
-const trailOn = useStore(showTrail)
+const trailOn = showTrail
 
-const fs = useStore(fontSize)
-const fltMode = useStore(floatMode)
-const detailModeVal = useStore(detailMode)
-const fltFilterMode = useStore(filterMode)
-const immersive = useStore(immersiveMode)
-const bg = useStore(bgMode)
-const density = useStore(v3Density)
-const align = useStore(v3Align)
-const cb = useStore(colorblindMode)
-const favMark = useStore(showFavMark)
-const entryTags = useStore(showEntryTags)
-const redMotion = useStore(reducedMotion)
+const fs = fontSize
+const fltMode = floatMode
+const detailModeVal = detailMode
+const fltFilterMode = filterMode
+const immersive = immersiveMode
+const bg = bgMode
+const density = v3Density
+const align = v3Align
+const cb = colorblindMode
+const favMark = showFavMark
+const entryTags = showEntryTags
+const redMotion = reducedMotion
 
 interface WallApi {
   flush: () => void
@@ -147,8 +157,18 @@ watch(trailOn, () => {
   if (trail.value.length) syncUrl(true)
 })
 
-function openEntryDialog(id: string, fromId?: string | null) {
+let dialogOpenSeq = 0
+
+async function openEntryDialog(id: string, fromId?: string | null) {
+  const seq = ++dialogOpenSeq
+  if (!loaded.value) {
+    await initPromise
+    if (seq !== dialogOpenSeq || unmounted) return
+  }
   const resolved = resolveV3Id(dataset.value, id)
+  const item = dataset.value.byId.get(resolved)
+  const alreadyLoaded = Boolean(item && isTierShardLoaded(item.tierIndex))
+  const hydration = ensureItemHydrated(resolved)
   const v = viewFactory.value(resolved)
   if (!v) { toast(t('noResults')); return }
   hideHover()
@@ -169,6 +189,19 @@ function openEntryDialog(id: string, fromId?: string | null) {
   activeView.value = {
     ...v,
     depth: Math.max(0, trail.value.findIndex((n) => n.id === v.id)),
+  }
+
+  if (!alreadyLoaded) {
+    await hydration
+    if (seq !== dialogOpenSeq || unmounted) return
+    if (activeView.value?.id !== resolved) return
+    const refreshed = viewFactory.value(resolved)
+    if (refreshed) {
+      activeView.value = {
+        ...refreshed,
+        depth: Math.max(0, trail.value.findIndex((n) => n.id === refreshed.id)),
+      }
+    }
   }
 }
 
@@ -199,17 +232,37 @@ let hoverEntryEl: HTMLElement | null = null
 let scrollBusy = false
 let scrollBusyTimer = 0
 
-function showHover(el: HTMLElement, id: string) {
+let hoverSeq = 0
+
+async function showHover(el: HTMLElement, id: string) {
   if (window.innerWidth < 1024 || detailModeVal.value === 'modal') return
-  const v = createV3TooltipView(dataset.value, id)
+  const seq = ++hoverSeq
+  if (!loaded.value) {
+    await initPromise
+    if (seq !== hoverSeq || unmounted || detailModeVal.value === 'modal') return
+  }
+  if (hoverEntryEl !== el) return
+  const resolved = resolveV3Id(dataset.value, id)
+  const item = dataset.value.byId.get(resolved)
+  const alreadyLoaded = Boolean(item && isTierShardLoaded(item.tierIndex))
+  const hydration = ensureItemHydrated(resolved)
+  const v = createV3TooltipView(dataset.value, resolved)
   if (!v) return
-  hoverEntryEl = el
   hoverAnchorEl.value = el
   hoverView.value = v
-  wallRef.value?.setTooltipActive(id)
+  wallRef.value?.setTooltipActive(resolved)
+
+  if (!alreadyLoaded) {
+    await hydration
+    if (seq !== hoverSeq || unmounted || detailModeVal.value === 'modal') return
+    if (hoverAnchorEl.value !== el || hoverView.value?.id !== resolved) return
+    const refreshed = createV3TooltipView(dataset.value, resolved)
+    if (refreshed) hoverView.value = refreshed
+  }
 }
 
 function hideHover() {
+  hoverSeq++
   if (hoverTimer) {
     window.clearTimeout(hoverTimer)
     hoverTimer = 0
@@ -238,10 +291,12 @@ function onScrollOrResize() {
 useEventListener(window, 'scroll', onScrollOrResize, { passive: true })
 useEventListener(window, 'resize', onScrollOrResize, { passive: true })
 
-function openEntry(
+async function openEntry(
   rawId: string,
   opts: { fromId?: string | null; preferHover?: boolean } = {},
 ) {
+  await initPromise
+  if (unmounted) return
   const id = resolveV3Id(dataset.value, rawId)
   if (!id) return
   const item = dataset.value.byId.get(id)
@@ -249,12 +304,13 @@ function openEntry(
 
   const presenter = resolvePresenter({ viewport: window.innerWidth, detailMode: detailModeVal.value })
   if (presenter === 'modal' || presenter === 'sheet' || opts.fromId) {
-    openEntryDialog(id, opts.fromId)
+    void openEntryDialog(id, opts.fromId)
     return
   }
 
-  // 桌面 tooltip 模式
+  // 桌面 tooltip 模式：若为随机/深链定位，提前预取分片并滚动到词条后展示悬浮卡
   if (opts.preferHover) {
+    prefetchTier(item.tierIndex)
     wallRef.value?.flush()
     const focusWithRetry = (tries: number) => {
       const el = wallRef.value?.getEl(id)
@@ -262,20 +318,26 @@ function openEntry(
       if (visible && el) {
         el.scrollIntoView({ behavior: reducedMotion.get() ? 'auto' : 'smooth', block: 'center' })
         window.clearTimeout(randomTipTimer)
-        randomTipTimer = window.setTimeout(() => showHover(el, id), 600)
+        randomTipTimer = window.setTimeout(() => {
+          hoverEntryEl = el
+          void showHover(el, id)
+        }, 600)
         return
       }
       if (tries > 0) requestAnimationFrame(() => focusWithRetry(tries - 1))
-      else openEntryDialog(id)
+      else void openEntryDialog(id)
     }
     requestAnimationFrame(() => focusWithRetry(6))
     return
   }
 
-  // 点击/键盘激活词条本体：有主链接则新标签打开并标已读
-  const mainUrl = pickLinks(item.link, dataset.value.references.get(item.id)).main?.url
-  markRead(item.id)
-  wallRef.value?.markRead(item.id)
+  // 点击/键盘激活词条本体：确保详情分片水合后读取主链接
+  await ensureItemHydrated(id)
+  if (unmounted) return
+  const hydrated = dataset.value.byId.get(id) || item
+  const mainUrl = pickLinks(hydrated.link, dataset.value.references.get(hydrated.id)).main?.url
+  markRead(hydrated.id)
+  wallRef.value?.markRead(hydrated.id)
   if (mainUrl) window.open(mainUrl, '_blank', 'noopener')
 }
 
@@ -287,7 +349,7 @@ function entryElFrom(e: Event): HTMLElement | null {
 function onWallClick(e: Event) {
   const el = entryElFrom(e)
   if (!el?.dataset.id) return
-  openEntry(el.dataset.id)
+  void openEntry(el.dataset.id)
 }
 function onWallMouseOver(e: MouseEvent) {
   if (scrollBusy || detailModeVal.value === 'modal' || window.innerWidth < 1024) return
@@ -297,7 +359,9 @@ function onWallMouseOver(e: MouseEvent) {
   hoverEntryEl = el
   window.clearTimeout(hoverTimer)
   const id = el.dataset.id
-  hoverTimer = window.setTimeout(() => showHover(el, id), 200)
+  const entryItem = dataset.value.byId.get(resolveV3Id(dataset.value, id))
+  if (entryItem) prefetchTier(entryItem.tierIndex)
+  hoverTimer = window.setTimeout(() => { void showHover(el, id) }, 200)
 }
 function onWallMouseLeave(e: MouseEvent) {
   if (detailModeVal.value === 'modal') return
@@ -344,7 +408,9 @@ function jumpTier(name: string) {
   requestAnimationFrame(() => scrollTry(6))
 }
 
-function readDeepLink() {
+async function readDeepLink() {
+  await initPromise
+  if (unmounted) return
   const qs = new URLSearchParams(window.location.search)
   const restoredIds = trailOn.value
     ? decodeTrail(qs.get('trail')).map((id) => resolveV3Id(dataset.value, id)).filter((id) => dataset.value.byId.has(id))
@@ -357,7 +423,7 @@ function readDeepLink() {
     })
     const last = restoredIds[restoredIds.length - 1]
     const from = restoredIds.length > 1 ? restoredIds[restoredIds.length - 2] : undefined
-    deepLinkTimer = window.setTimeout(() => openEntryDialog(last, from), 200)
+    deepLinkTimer = window.setTimeout(() => { void openEntryDialog(last, from) }, 200)
     return
   } else if (qs.has('trail')) {
     syncUrl()
@@ -376,14 +442,14 @@ function readDeepLink() {
     return
   }
   flushWall()
-  deepLinkTimer = window.setTimeout(() => openEntry(resolved, { preferHover: true }), 250)
+  deepLinkTimer = window.setTimeout(() => { void openEntry(resolved, { preferHover: true }) }, 250)
 }
 
 function onOpenModalSignal(e: Event) {
   const raw = (e as CustomEvent).detail
   if (typeof raw !== 'string' || !raw) return
   flushWall()
-  openEntryDialog(raw)
+  void openEntryDialog(raw)
 }
 
 // ── 全局快捷键协调器（不干扰表单输入，不穿透已打开的详情弹窗） ──
@@ -449,8 +515,19 @@ const rootClass = computed(() => ({
   'no-entry-tags': !entryTags.value,
 }))
 
+async function retryLoad(): Promise<boolean> {
+  const ok = await retryDataLoad()
+  if (ok && !unmounted) {
+    applyV3UrlState(window.location.search, dataset.value)
+  }
+  return ok
+}
+
 const ctx: V3Context = {
   dataset,
+  loading,
+  loadError,
+  retryLoad,
   buildDate,
   filter: filterResult,
   isFiltered,
@@ -466,20 +543,17 @@ const ctx: V3Context = {
   openSettings: () => { settingsOpen.value = true },
   openShortcuts: () => { shortcutsOpen.value = true },
   openOnThisDay: () => { showOnThisDay.value = true },
+  prefetchTier,
+  ensureItemHydrated,
+  isItemHydrating,
   toast,
 }
 provide(V3_CTX_KEY, ctx)
 
 const unbindUrlAtoms: Array<() => void> = []
+let unmounted = false
 
-onMounted(() => {
-  applyV3UrlState(window.location.search, dataset.value)
-  for (const atom of [
-    searchQuery, activeCategories, activeTags, hiddenCategories, hiddenTags,
-    specialFilter, favFilter, tagFilterMode, searchMode, searchFuzzyMode, sortMode, scatterMode,
-  ]) {
-    unbindUrlAtoms.push(atom.listen(() => syncUrl(false)))
-  }
+onMounted(async () => {
   window.addEventListener('keydown', onGlobalKey)
   document.addEventListener('open-item-modal', onOpenModalSignal)
 
@@ -491,11 +565,23 @@ onMounted(() => {
     strataEl.addEventListener('keydown', onWallKeyDown)
   }
 
-  requestAnimationFrame(() => readDeepLink())
+  await initPromise
+  if (unmounted) return
+
+  applyV3UrlState(window.location.search, dataset.value)
+  for (const atom of [
+    searchQuery, activeCategories, activeTags, hiddenCategories, hiddenTags,
+    specialFilter, favFilter, tagFilterMode, searchMode, searchFuzzyMode, sortMode, scatterMode,
+  ]) {
+    unbindUrlAtoms.push(atom.listen(() => syncUrl(false)))
+  }
+
+  requestAnimationFrame(() => { void readDeepLink() })
   document.dispatchEvent(new CustomEvent('vue-ready'))
 })
 
 onBeforeUnmount(() => {
+  unmounted = true
   while (unbindUrlAtoms.length) unbindUrlAtoms.pop()?.()
   window.clearTimeout(toastTimer)
   window.clearTimeout(hoverTimer)
@@ -528,7 +614,7 @@ onBeforeUnmount(() => {
       <main id="v3-strata-wrap">
         <V3Wall ref="wallRef" />
 
-        <div v-if="fltFilterMode !== 'dim' && isFiltered && filterResult.total === 0" class="v3-empty">
+        <div v-if="!loading && !loadError && fltFilterMode !== 'dim' && isFiltered && filterResult.total === 0" class="v3-empty">
           {{ t('noResults') }}
           <button type="button" class="v3-nav-tool" style="margin-left: 0.75rem" @click="resetFilters()">{{ t('clearAll') }}</button>
         </div>

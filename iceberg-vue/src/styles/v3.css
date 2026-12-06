@@ -707,6 +707,19 @@
     opacity var(--v3-t-base) var(--v3-ease);
 }
 
+.v3-entry.d-0 { --v3-dx: -3px; --v3-dy: -4px; }
+.v3-entry.d-1 { --v3-dx: 2px; --v3-dy: 1px; }
+.v3-entry.d-2 { --v3-dx: -1px; --v3-dy: 3px; }
+.v3-entry.d-3 { --v3-dx: 3px; --v3-dy: -2px; }
+.v3-entry.d-4 { --v3-dx: -2px; --v3-dy: 0px; }
+.v3-entry.d-5 { --v3-dx: 1px; --v3-dy: -3px; }
+.v3-entry.d-6 { --v3-dx: 0px; --v3-dy: 2px; }
+.v3-entry.d-7 { --v3-dx: 2px; --v3-dy: 4px; }
+.v3-entry.d-8 { --v3-dx: -3px; --v3-dy: -1px; }
+.v3-entry.d-9 { --v3-dx: 1px; --v3-dy: 2px; }
+.v3-entry.d-10 { --v3-dx: -1px; --v3-dy: -4px; }
+.v3-entry.d-11 { --v3-dx: 3px; --v3-dy: 1px; }
+
 .v3-entry::before {
   content: '';
   position: absolute;
@@ -983,10 +996,10 @@
 }
 .v3-dialog {
   margin: 0;
-  width: min(760px, 100%);
-  max-height: min(84vh, 46rem);
+  width: min(620px, 100%);
+  max-height: min(82vh, 42rem);
   padding: 0;
-  border: 1px solid var(--white-12);
+  border: 1px solid var(--white-10);
   border-radius: var(--v3-r-lg);
   background: var(--color-modal-bg);
   color: var(--color-text-primary);

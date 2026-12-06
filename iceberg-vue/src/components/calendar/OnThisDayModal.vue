@@ -5,12 +5,13 @@ import { ChevronLeft, ChevronRight, ArrowUpRight, ArrowRight } from '@lucide/vue
 import csvRaw from '../../data/on-this-day.csv?raw'
 import { parseCSV } from '../../lib/csv'
 import { useI18n } from '../../lib/useI18n'
-import { useStore } from '@nanostores/vue'
 import { detailMode } from '../../lib/settingsStore'
 import {
+  formatAnniversaryLabel,
   formatMMDDLabel,
   formatYearShort,
   getAdjacentRecordedDate,
+  getEventAnniversary,
   getSortedRecordedDates,
   normalizeOnThisDayEvents,
   parseDateParam,
@@ -22,12 +23,12 @@ import BaseModal from '../modals/BaseModal.vue'
 const { t, lang } = useI18n()
 const route = useRoute()
 const emit = defineEmits(['close'])
-const mode = useStore(detailMode)
+const mode = detailMode
 
 let closeTimer = 0
 onUnmounted(() => clearTimeout(closeTimer))
 
-const isMainRoute = computed(() => route.path === '/' || route.path === '/legacy')
+const isMainRoute = computed(() => route.path === '/')
 const fromSource = computed(() => (isMainRoute.value ? 'v2' : undefined))
 
 function goItem(id: string) {
@@ -56,7 +57,7 @@ const allEvents = normalizeOnThisDayEvents(parseCSV(csvRaw))
 const recordedDates = getSortedRecordedDates(allEvents)
 
 const today = new Date()
-const cur = ref(today)
+const cur = ref(parseDateParam(route.query.date, today.getFullYear()) ?? today)
 const curMMDD = computed(() => toMMDD(cur.value))
 const isToday = computed(() => curMMDD.value === toMMDD(today))
 
@@ -82,8 +83,17 @@ function goToday() {
 }
 function jumpToRecorded(mmdd: string | null) {
   if (!mmdd) return
-  const parsed = parseDateParam(mmdd, cur.value.getFullYear())
+  const parsed = parseDateParam(mmdd, today.getFullYear())
   if (parsed) cur.value = parsed
+}
+
+function anniversaryFor(date: string, year: string) {
+  const anniv = getEventAnniversary(date, year, today)
+  if (!anniv) return null
+  return {
+    ...anniv,
+    label: formatAnniversaryLabel(anniv, lang.value),
+  }
 }
 
 const dateLabel = computed(() => formatMMDDLabel(curMMDD.value, lang.value))
@@ -99,26 +109,37 @@ const fullPageRoute = computed(() => ({
 
 <template>
   <BaseModal :title="t('onThisDay')" size="lg" @close="$emit('close')">
+    <template #header-actions>
+      <router-link
+        :to="fullPageRoute"
+        class="inline-flex items-center gap-1 px-2 py-1 text-xs text-white-45 transition-colors hover:text-accent-soft"
+        @click="emit('close')"
+      >
+        <span>{{ t('openOnThisDayPage') }}</span>
+        <ArrowUpRight :size="13" :stroke-width="1.8" aria-hidden="true" />
+      </router-link>
+    </template>
+
     <!-- 极简日期切换 -->
-    <div class="mb-4 flex items-center justify-between border-b border-white-06 pb-3">
+    <div class="mb-5 flex items-center justify-between gap-2 border-b border-white-06 pb-3">
       <div class="flex items-center gap-1">
         <button
           type="button"
           :aria-label="t('prevDay')"
-          class="flex h-10 w-10 items-center justify-center rounded-md text-white-55 transition-colors hover:bg-white-08 hover:text-white md:h-8 md:w-8"
+          class="flex h-8 w-8 items-center justify-center rounded-full text-white-50 transition-colors hover:bg-white-08 hover:text-white"
           @click="goPrev"
         >
           <ChevronLeft :size="15" :stroke-width="2" />
         </button>
 
-        <span class="min-w-[5rem] text-center text-base font-bold tracking-tight tabular-nums text-white-95">
+        <span class="min-w-[4.75rem] text-center text-base font-bold tracking-tight tabular-nums text-white-95">
           {{ dateLabel }}
         </span>
 
         <button
           type="button"
           :aria-label="t('nextDay')"
-          class="flex h-10 w-10 items-center justify-center rounded-md text-white-55 transition-colors hover:bg-white-08 hover:text-white md:h-8 md:w-8"
+          class="flex h-8 w-8 items-center justify-center rounded-full text-white-50 transition-colors hover:bg-white-08 hover:text-white"
           @click="goNext"
         >
           <ChevronRight :size="15" :stroke-width="2" />
@@ -128,7 +149,7 @@ const fullPageRoute = computed(() => ({
       <button
         v-if="!isToday"
         type="button"
-        class="min-h-8 px-2 text-xs text-white-50 transition-colors hover:text-white-90"
+        class="px-1.5 py-1 text-xs text-white-45 transition-colors hover:text-accent-soft"
         @click="goToday"
       >
         {{ t('today') }}
@@ -166,16 +187,27 @@ const fullPageRoute = computed(() => ({
       <article
         v-for="(event, i) in events"
         :key="`${event.year}-${event.title}-${i}`"
-        class="grid grid-cols-[3.75rem_minmax(0,1fr)] items-baseline gap-3 py-3.5 first:pt-0 last:pb-0 sm:gap-4"
+        class="grid grid-cols-[3.5rem_minmax(0,1fr)] items-baseline gap-3 py-3.5 first:pt-0 last:pb-0 sm:gap-4"
       >
         <span class="text-right font-mono text-xs tabular-nums text-white-45">
           {{ formatYearShort(event.year, lang, t('otdYearUnknown')) }}
         </span>
 
         <div class="min-w-0">
-          <h3 class="break-words text-sm font-semibold leading-snug text-white-92">
-            {{ event.title }}
-          </h3>
+          <div class="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+            <h3 class="break-words text-sm font-semibold leading-snug text-white-92">
+              {{ event.title }}
+            </h3>
+            <span
+              v-if="anniversaryFor(event.date, event.year)"
+              class="shrink-0 font-mono text-micro tabular-nums"
+              :class="anniversaryFor(event.date, event.year)!.isExactToday
+                ? 'font-semibold text-accent-bright'
+                : 'text-accent-soft'"
+            >
+              {{ anniversaryFor(event.date, event.year)!.label }}
+            </span>
+          </div>
           <p v-if="event.desc" class="mt-1 break-words text-xs leading-[1.7] text-white-52">
             {{ event.desc }}
           </p>
@@ -203,19 +235,5 @@ const fullPageRoute = computed(() => ({
         </div>
       </article>
     </div>
-
-    <!-- 进入完整页面入口 -->
-    <template #footer>
-      <div class="flex items-center justify-end px-2 py-1.5">
-        <router-link
-          :to="fullPageRoute"
-          class="inline-flex min-h-8 items-center gap-1.5 rounded-md border border-accent/35 bg-accent/12 px-3 py-1.5 text-xs font-medium text-accent-soft transition-colors hover:bg-accent/22 hover:text-white"
-          @click="emit('close')"
-        >
-          <span>{{ t('openOnThisDayPage') }}</span>
-          <ArrowRight :size="13" :stroke-width="2" aria-hidden="true" />
-        </router-link>
-      </div>
-    </template>
   </BaseModal>
 </template>

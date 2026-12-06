@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, inject, onMounted, ref } from 'vue'
-import { useStore } from '@nanostores/vue'
 import { useI18n } from '../../lib/useI18n'
 import { user as userAtom, isSupabaseReady } from '../../lib/userState'
 import { V3_CTX_KEY } from '../../lib/v3/keys'
@@ -20,7 +19,7 @@ const props = withDefaults(defineProps<{
 
 const { t } = useI18n()
 const v3Ctx = inject(V3_CTX_KEY, null)
-const u = useStore(userAtom)
+const u = userAtom
 const supReady = isSupabaseReady()
 const showUser = ref(false)
 const showCopyright = ref(false)

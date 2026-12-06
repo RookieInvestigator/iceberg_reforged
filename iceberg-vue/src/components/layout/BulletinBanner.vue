@@ -63,8 +63,8 @@ const { t } = useI18n()
   border: 1px solid var(--white-10);
   border-radius: var(--v2-r-lg);
   box-shadow: var(--v2-shadow-sm);
-  backdrop-filter: var(--v2-blur);
-  -webkit-backdrop-filter: var(--v2-blur);
+  backdrop-filter: blur(var(--v2-blur));
+  -webkit-backdrop-filter: blur(var(--v2-blur));
 }
 
 /* 标签 —— `.v2bar-h` 的字距 + `.v2bar-dot` 的圆点 */

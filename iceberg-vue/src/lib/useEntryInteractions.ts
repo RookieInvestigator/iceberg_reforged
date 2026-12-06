@@ -1,5 +1,4 @@
 import { ref, watch, nextTick, onScopeDispose, type Ref } from 'vue'
-import { useStore } from '@nanostores/vue'
 import { favorites } from './settingsStore'
 import { user } from './userState'
 import { isSupabaseReady } from './supabase'
@@ -18,8 +17,8 @@ export function useEntryInteractions(
   itemId: Ref<string | null | undefined>,
   commentSectionEl: Ref<HTMLElement | null> | null = null,
 ) {
-  const favs = useStore(favorites)
-  const u = useStore(user)
+  const favs = favorites
+  const u = user
   const supabaseReady = isSupabaseReady()
 
   const copied = ref(false)

@@ -1,5 +1,4 @@
 import { computed } from 'vue'
-import { useStore } from '@nanostores/vue'
 import { itemCategories } from '../iceberg/extraCategories'
 import type { V3FilterResult, V3Item } from './keys'
 import {
@@ -56,11 +55,13 @@ export function compilePredicates(snap: V3FilterSnapshot): Predicate[] {
   if (snap.spl !== 'all') {
     const sp = snap.spl
     out.push((it) => {
+      const hasLink = Boolean(it.hasLink ?? it.link)
+      const hasDesc = Boolean(it.hasDesc ?? it.desc)
       switch (sp) {
-        case 'hasLink': return !!it.link
-        case 'hasDesc': return !!it.desc
+        case 'hasLink': return hasLink
+        case 'hasDesc': return hasDesc
         case 'isNew': return (it.modifiedAt || 0) >= snap.newCutoff
-        case 'noLinkNoDesc': return !it.link && !it.desc
+        case 'noLinkNoDesc': return !hasLink && !hasDesc
         default: return true
       }
     })
@@ -120,16 +121,16 @@ export function useV3Filter(
   resultSet: () => Set<string> | null,
   resolveId: (id: string) => string = (id) => id,
 ) {
-  const query = useStore(searchQuery)
-  const cats = useStore(activeCategories)
-  const tags = useStore(activeTags)
-  const tagMode = useStore(tagFilterMode)
-  const hCats = useStore(hiddenCategories)
-  const hTags = useStore(hiddenTags)
-  const spl = useStore(specialFilter)
-  const favF = useStore(favFilter)
-  const favList = useStore(favorites)
-  const mode = useStore(filterMode)
+  const query = searchQuery
+  const cats = activeCategories
+  const tags = activeTags
+  const tagMode = tagFilterMode
+  const hCats = hiddenCategories
+  const hTags = hiddenTags
+  const spl = specialFilter
+  const favF = favFilter
+  const favList = favorites
+  const mode = filterMode
   const newCutoff = Date.now() / 1000 - NEW_MARK_WINDOW_DAYS * 86400
 
   const snapshot = computed<V3FilterSnapshot>(() => {

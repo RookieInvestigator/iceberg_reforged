@@ -10,11 +10,9 @@
  * 算法来源与许可见 lib/ancient-book-v2/NOTICE.md。
  */
 import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
-import { useStore } from '@nanostores/vue'
 import { useDebounceFn, useEventListener, useResizeObserver } from '@vueuse/core'
 import { lockOverlay } from '../lib/overlayLock'
 import { ArrowLeft, ChevronLeft, ChevronRight, CornerDownLeft, List as ListIcon, Search, Settings } from '@lucide/vue'
-import raw from '../data/iceberg.json'
 import metaJson from '../data/meta.json'
 import { parseText, toChineseNum, numToZh, pageNumbers, layoutMarginal } from '../lib/ancient-book-v2/engine'
 import { MIRROR_PHRASE } from '../lib/iceberg/mirror'
@@ -24,60 +22,20 @@ import type { FontFamily } from '../lib/ancient-book-v2/types'
 import '../styles/fonts-guji.css'
 import { inkColor } from '../lib/ancient-book-v2/render'
 import { typographyPrefs, updatePrefs } from '../lib/ancient-book-v2/prefs'
-import { resolveSwipe } from '../lib/iceberg/v2/useSwipeNav'
-import { loadAppendix } from '../lib/iceberg/appendix'
-import type { ExtraRecord } from '../lib/iceberg/appendix'
+import { resolveSwipe } from '../lib/useSwipeNav'
+import { buildV3DatasetFromShards, loadAllTierShards, loadWallIndex } from '../lib/dataLoader'
+import type { V3Dataset, V3Item } from '../lib/v3/keys'
 import SpreadView from '../lib/ancient-book-v2/SpreadView.vue'
 import SettingsPanel from '../lib/ancient-book-v2/SettingsPanel.vue'
 import { useI18n } from '../lib/useI18n'
 import { toPlainText } from '../lib/richText'
-import { normalizeData } from '../lib/data'
+import type { IcebergMeta } from '../lib/data'
 import type { Token, PlacedCell, EntryMeta, MarginalChar } from '../lib/ancient-book-v2/types'
 
 const { t } = useI18n()
 
-// ── 文本规范化：走 normalizeData 的标点规则（引号/省略号/破折号/间隔号） ──
-const normalized = normalizeData(raw)
-const normDesc = new Map<string, string>()
-const normTitle = new Map<string, string>()
-for (const items of Object.values(normalized.tiers)) {
-  for (const it of items) {
-    normDesc.set(it.id, it.desc || '')
-    normTitle.set(it.id, it.title || '')
-  }
-}
-
-function plainDesc(id: string, rawDesc?: string): string {
-  const src = normDesc.get(id) ?? (rawDesc || '')
-  return toPlainText(src.replace(/<[^>]*>/g, ''))
-}
-function plainTitle(id: string, rawTitle?: string): string {
-  return normTitle.get(id) ?? (rawTitle || '')
-}
-
-interface ItemExt {
-  id: string
-  title: string
-  category: string
-  tags: string[]
-  desc: string
-  link: string
-  tier: string
-  /** 最近修订时间（Unix 秒），「新訂」眉批用 */
-  modifiedAt?: number
-}
-
-const tierOrder: string[] = raw.tierOrder || []
-const allRaw: ItemExt[] = []
-for (const tn of tierOrder) {
-  const list = (raw.tiers as unknown as Record<string, Array<Omit<ItemExt, 'tier'>>>)[tn] || []
-  for (const it of list) {
-    allRaw.push({
-      id: it.id, title: it.title, category: it.category,
-      tags: it.tags || [], desc: it.desc || '', link: it.link || '', tier: tn,
-      modifiedAt: it.modifiedAt,
-    })
-  }
+function plainDesc(rawDesc?: string): string {
+  return toPlainText((rawDesc || '').replace(/<[^>]*>/g, ''))
 }
 
 // ── 眉批的三条来源 ─────────────────────────────────────────────
@@ -86,19 +44,11 @@ for (const tn of tierOrder) {
 // ③ 某卷内第一个进入下一层的词条（在 generateData 里按层级变化打标）
 // 口径与主站一致（NEW 标记也是「modifiedAt 距最新 30 天内」）。
 const RECENT_SEC = 30 * 86400
-const extraMarks: Map<string, ExtraRecord[]> = (() => {
-  try {
-    return loadAppendix().extra
-  } catch {
-    return new Map()
-  }
-})()
-const maxModified = allRaw.reduce((m, it) => Math.max(m, it.modifiedAt || 0), 0)
 
 /** 眉批文字：至多两条，按「提示 > 新訂 > 分層」取前两（天头只有一行高，再多就挤） */
-function marksFor(it: ItemExt, tierMark?: string): string[] | undefined {
+function marksFor(ds: V3Dataset, it: V3Item, maxModified: number, tierMark?: string): string[] | undefined {
   const out: string[] = []
-  const flags = extraMarks.get(it.id) || []
+  const flags = ds.extra.get(it.id) || []
   if (flags.some((f) => f.flag === 'warn')) out.push('宜慎')
   else if (flags.some((f) => f.flag === 'need')) out.push('待補')
   if (it.modifiedAt && maxModified > 0 && maxModified - it.modifiedAt <= RECENT_SEC) out.push('新訂')
@@ -134,23 +84,30 @@ const VOL_TITLES: Record<string, string> = {
 /** 卷次的固定顺序（= 上表的声明顺序） */
 const VOL_ORDER = Object.keys(VOL_TITLES)
 
-const catKeys = Object.keys(raw.categoryColors || {})
+const catKeys = Object.keys((metaJson as IcebergMeta).categoryColors || {})
 function volName(cat: string): string {
   return VOL_TITLES[cat] ?? cat
 }
-/** 卷次号：只认固定顺序，不在表里的分类排在已有的后面 */
-function volNumber(cat: string): number {
-  const i = VOL_ORDER.indexOf(cat)
-  return i >= 0 ? i + 1 : VOL_ORDER.length + 1
+
+type BookManuscript = {
+  code: string
+  charItem: number[]
+  meta: EntryMeta[]
+  marks: (string[] | undefined)[]
 }
 
+const EMPTY_BOOK: BookManuscript = { code: '', charItem: [], meta: [], marks: [] }
+
 /** 生成书稿：书名页 → 序 → 各卷 */
-function generateData(mode: 'category' | 'tier') {
+function generateData(mode: 'category' | 'tier', ds: V3Dataset): BookManuscript {
   let code = ''
   const charItem: number[] = []
   const meta: EntryMeta[] = []
   /** 与 meta 同下标：该词条的眉批（缺省 = 无批注） */
   const marks: (string[] | undefined)[] = []
+  const maxModified = ds.items.reduce((m, it) => Math.max(m, it.modifiedAt || 0), 0)
+  const tierOrder = ds.tierOrder
+  const dsCatKeys = Object.keys(ds.categoryColors || {})
 
   const pushAll = (s: string, ii: number) => {
     for (const c of s) { charItem.push(ii); code += c }
@@ -161,52 +118,49 @@ function generateData(mode: 'category' | 'tier') {
   pushAll('\f', -1)
 
   // 序（可点开）
-  if (raw.introText) {
+  if (ds.introText) {
     const pi = meta.length
     meta.push({
       id: '__preface__', title: '序', cat: '序', color: '#7a6e61',
-      tags: [], desc: plainDesc('__preface__', raw.introText), link: '', tier: '',
+      tags: [], desc: plainDesc(ds.introText), link: '', tier: '',
     })
     pushAll('【序】\n', pi)
-    pushAll(plainDesc('__preface__', raw.introText), pi)
+    pushAll(plainDesc(ds.introText), pi)
     pushAll('\n\n', -1)
   }
 
-  const byCat: Record<string, ItemExt[]> = {}
-  const byTier: Record<string, ItemExt[]> = {}
-  for (const it of allRaw) {
+  const byCat: Record<string, V3Item[]> = {}
+  const byTier: Record<string, V3Item[]> = {}
+  for (const it of ds.items) {
     ;(byCat[it.category] ??= []).push(it)
     ;(byTier[it.tier] ??= []).push(it)
   }
 
-  const emitEntry = (it: ItemExt, color: string, tierMark?: string) => {
+  const emitEntry = (it: V3Item, color: string, tierMark?: string) => {
     const mi = meta.length
+    const cleanDesc = plainDesc(it.desc)
     meta.push({
       id: it.id, title: it.title, cat: it.category, color,
-      tags: it.tags, desc: plainDesc(it.id, it.desc), link: it.link, tier: it.tier,
+      tags: it.tags, desc: cleanDesc, link: it.link, tier: it.tier,
     })
-    const mp = marksFor(it, tierMark)
+    const mp = marksFor(ds, it, maxModified, tierMark)
     if (mp) marks[mi] = mp
-    pushAll('【' + plainTitle(it.id, it.title) + '】\n', mi)
+    pushAll('【' + it.title + '】\n', mi)
     const ts = it.tags.length > 0 ? it.tags.join('　') : ''
     if (ts) pushAll('（' + ts + '）', mi)
-    pushAll(plainDesc(it.id, it.desc), mi)
+    pushAll(cleanDesc, mi)
     pushAll('\n\n', mi)
   }
 
   if (mode === 'category') {
-    // 卷次按固定表（VOL_TITLES 的声明顺序）排，不跟数据里的分类顺序走：
-    // 分类增删只会多/少一卷，不会把「凶宅」排到「史微」后面。
     const known = VOL_ORDER.filter((c) => (byCat[c] || []).length > 0)
-    const extra = catKeys.filter((c) => !VOL_ORDER.includes(c) && (byCat[c] || []).length > 0)
+    const extra = dsCatKeys.filter((c) => !VOL_ORDER.includes(c) && (byCat[c] || []).length > 0)
     for (const cat of [...known, ...extra]) {
       const items = (byCat[cat] || []).sort((a, b) => tierOrder.indexOf(a.tier) - tierOrder.indexOf(b.tier))
       if (items.length === 0) continue
-      const volNum = volNumber(cat)
       pushAll('⚐【' + volName(cat) + '】', -1)
       pushAll('\f', -1)
-      const color = (raw.categoryColors as Record<string, string>)[cat] || '#FFFFFF'
-      // 同卷内按层级升序：第一条「换了层」的词条就是进入下一层者，给它一条「X層」眉批
+      const color = ds.categoryColors[cat] || ds.defaultColor || '#FFFFFF'
       let prevTier = ''
       for (const it of items) {
         const ti = tierOrder.indexOf(it.tier)
@@ -219,14 +173,14 @@ function generateData(mode: 'category' | 'tier') {
     const tierNames = ['甲志', '乙志', '丙志', '丁志', '戊志', '己志', '庚志', '辛志']
     let volNum = 0
     for (const tn of tierOrder) {
-      const items = (byTier[tn] || []).sort((a, b) => catKeys.indexOf(a.category) - catKeys.indexOf(b.category))
+      const items = (byTier[tn] || []).sort((a, b) => dsCatKeys.indexOf(a.category) - dsCatKeys.indexOf(b.category))
       if (items.length === 0) continue
       const tName = volNum < tierNames.length ? tierNames[volNum]! : '極'
       volNum++
       pushAll('⚐【' + tName + '】', -1)
       pushAll('\f', -1)
       for (const it of items) {
-        emitEntry(it, (raw.categoryColors as Record<string, string>)[it.category] || '#FFFFFF')
+        emitEntry(it, ds.categoryColors[it.category] || ds.defaultColor || '#FFFFFF')
       }
     }
   }
@@ -234,8 +188,8 @@ function generateData(mode: 'category' | 'tier') {
   return { code, charItem, meta, marks }
 }
 
-const catData = generateData('category')
-const tierData = generateData('tier')
+let catData: BookManuscript = EMPTY_BOOK
+let tierData: BookManuscript = EMPTY_BOOK
 const baseUrl = import.meta.env.BASE_URL
 
 // ── 字体按需加载 ──
@@ -319,8 +273,10 @@ watch(anyOverlay, (v) => {
 let lastOverlayCloseAt = 0
 watch(anyOverlay, (v, prev) => { if (prev && !v) lastOverlayCloseAt = Date.now() })
 
-/** 排版偏好（持久化，设置页可改）。必须用 useStore，否则 Vue 追踪不到变化 */
-const prefs = useStore(typographyPrefs)
+/** 排版偏好（持久化，设置页可改）。*/
+const prefs = typographyPrefs
+const dataReady = ref(false)
+let unmounted = false
 
 /** 句读开关：只有显示 / 不显示 */
 const showPunct = computed(() => prefs.value.punct)
@@ -624,7 +580,20 @@ function openOverlay(ii: number) {
 }
 
 onMounted(() => {
-  updateModeData()
+  void loadWallIndex().then(async (wi) => {
+    if (unmounted) return
+    const shards = await loadAllTierShards(wi.tierOrder.length)
+    if (unmounted) return
+    const shardMap = new Map(shards.map((s) => [s.tierIndex, s]))
+    const ds = buildV3DatasetFromShards(wi, shardMap, 'corner')
+    catData = generateData('category', ds)
+    tierData = generateData('tier', ds)
+    updateModeData()
+    dataReady.value = true
+    if (wrRef.value && wrRef.value.clientWidth > 0 && wrRef.value.clientHeight > 0) {
+      relayout(false)
+    }
+  })
 
   // 字体：先把当前选中的那款 + 花园明朝拉下来，进度条照实反映
   void ensureFonts(prefs.value.font)
@@ -637,7 +606,7 @@ onMounted(() => {
     const h = e ? e.contentRect.height : 0
     if (w > 0 && h > 0 && !initialDone) {
       initialDone = true
-      debouncedRelayout()
+      if (dataReady.value) debouncedRelayout()
     }
   })
 
@@ -686,7 +655,9 @@ onMounted(() => {
   )
 })
 
-onUnmounted(() => {})
+onUnmounted(() => {
+  unmounted = true
+})
 </script>
 
 <template>

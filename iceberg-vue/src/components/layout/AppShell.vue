@@ -4,6 +4,7 @@ import { useResizeObserver } from '@vueuse/core'
 import router from '../../router'
 import BulletinBanner from './BulletinBanner.vue'
 import BulletinModal from '../modals/BulletinModal.vue'
+import OfflineIndicator from '../ui/OfflineIndicator.vue'
 import {
   dismissBulletinBanner,
   loadBulletins,
@@ -199,6 +200,7 @@ onUnmounted(() => {
 
   <!-- 公告板：页脚 / 条幅 / 进站自动弹窗共用同一实例入口 -->
   <BulletinModal v-if="showBulletin" :bulletins="bulletins" @close="showBulletin = false" />
+  <OfflineIndicator />
 </template>
 
 <style>

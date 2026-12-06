@@ -2,10 +2,16 @@
   "name": "iceberg-reforged",
   "private": true,
   "version": "0.0.0",
+  "workspaces": [
+    "iceberg-vue"
+  ],
   "scripts": {
-    "dev": "npm --prefix iceberg-vue run dev",
-    "build": "npm --prefix iceberg-vue ci && npm --prefix iceberg-vue run build && node scripts/build-cf.mjs",
-    "lint": "npm --prefix iceberg-vue run typecheck",
-    "test": "npm --prefix iceberg-vue run test"
+    "dev": "npm run dev --workspace=iceberg-vue",
+    "build": "npm run build --workspace=iceberg-vue && node scripts/build-cf.mjs",
+    "lint": "npm run typecheck --workspace=iceberg-vue",
+    "test": "npm run test --workspace=iceberg-vue"
+  },
+  "devDependencies": {
+    "vite-plugin-pwa": "^2.0.0"
   }
 }

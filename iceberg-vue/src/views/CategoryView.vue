@@ -11,41 +11,75 @@
  * 标题/正文、`categories.csv` 的副分类、`overrides.csv` 的覆盖值都会一致生效；
  * 用原始 `item.category` 筛选会漏掉副表里挂了副分类的词条。
  */
-import { computed, watch } from 'vue'
+import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ArrowLeft, TriangleAlert } from '@lucide/vue'
-import { useIcebergDataSource } from '../lib/iceberg/useIcebergDataSource'
+import {
+  buildV3DatasetFromShards,
+  createEmptyV3Dataset,
+  loadAllTierShards,
+  loadWallIndex,
+} from '../lib/dataLoader'
 import { categoryFromSlug, categorySlug } from '../lib/iceberg/categorySlug'
 import { itemCategories } from '../lib/iceberg/extraCategories'
 import { applySeoMeta, resolveRouteSeo, SITE_NAME } from '../lib/seo'
 import { useI18n } from '../lib/useI18n'
+import type { V3Dataset } from '../lib/v3/keys'
 import FlowBackground from '../components/layout/FlowBackground.vue'
 import RichText from '../components/ui/RichText.vue'
 
 const route = useRoute()
 const { t } = useI18n()
-const { allItemsRaw, data } = useIcebergDataSource()
+
+const dataset = shallowRef<V3Dataset>(createEmptyV3Dataset())
+const loaded = ref(false)
+const loading = ref(true)
+const loadError = ref(false)
+let disposed = false
+onScopeDispose(() => { disposed = true })
+
+function loadCategoryData() {
+  loading.value = true
+  loadError.value = false
+  void loadWallIndex()
+    .then(async (wi) => {
+      if (disposed) return
+      const shards = await loadAllTierShards(wi.tierOrder.length)
+      if (disposed) return
+      const shardMap = new Map(shards.map((s) => [s.tierIndex, s]))
+      dataset.value = buildV3DatasetFromShards(wi, shardMap, 'corner')
+      loaded.value = true
+    })
+    .catch(() => {
+      if (!disposed) loadError.value = true
+    })
+    .finally(() => {
+      if (!disposed) loading.value = false
+    })
+}
+
+loadCategoryData()
 
 const category = computed(() => categoryFromSlug(String(route.params.slug || '')))
 
 /** 分类导航：顺序与 meta.json 的 categoryColors 一致（= 主图筛选栏顺序） */
 const categories = computed(() =>
-  Object.keys(data.categoryColors || {}).map((name) => ({
+  Object.keys(dataset.value.categoryColors || {}).map((name) => ({
     name,
     slug: categorySlug(name),
-    count: allItemsRaw.filter((it) => itemCategories(it).includes(name)).length,
+    count: dataset.value.items.filter((it) => itemCategories(it).includes(name)).length,
   })),
 )
 
 const items = computed(() => {
   const name = category.value
   if (!name) return []
-  return allItemsRaw
+  return dataset.value.items
     .filter((it) => itemCategories(it).includes(name))
     .sort((a, b) => a.title.localeCompare(b.title, 'zh-CN'))
 })
 
-const color = computed(() => (category.value ? data.categoryColors[category.value] : '') || data.defaultColor)
+const color = computed(() => (category.value ? dataset.value.categoryColors[category.value] : '') || dataset.value.defaultColor)
 
 function entryHash(id: string) {
   return `#${id}`
@@ -106,7 +140,8 @@ watch(
           {{ category }}
         </h1>
         <p class="max-w-2xl text-sm leading-[1.7] text-white-35 sm:text-base">
-          {{ t('categoryCount').replace('{count}', String(items.length)) }}
+          <template v-if="loading && !loaded">{{ t('loadingWall') }}</template>
+          <template v-else-if="!loadError">{{ t('categoryCount').replace('{count}', String(items.length)) }}</template>
         </p>
       </header>
 
@@ -144,7 +179,29 @@ watch(
         </article>
       </div>
 
-      <p v-if="!items.length" class="rounded-xl border border-dashed border-white-08 bg-white-02 px-6 py-12 text-center text-sm text-white-35">
+      <p
+        v-if="loading && !items.length"
+        class="rounded-xl border border-dashed border-white-08 bg-white-02 px-6 py-12 text-center text-sm text-white-45"
+        role="status"
+        aria-live="polite"
+      >
+        {{ t('loadingWall') }}
+      </p>
+
+      <div
+        v-else-if="loadError && !items.length"
+        class="flex flex-wrap items-center justify-center gap-3 rounded-xl border border-dashed border-white-08 bg-white-02 px-6 py-12 text-center text-sm text-white-60"
+        role="alert"
+      >
+        <span>{{ t('wallLoadFailed') }}</span>
+        <button
+          type="button"
+          class="rounded border border-white-12 bg-white-05 px-3 py-1 text-xs text-white-80 transition-colors hover:bg-white-10"
+          @click="loadCategoryData()"
+        >{{ t('retry') }}</button>
+      </div>
+
+      <p v-else-if="loaded && !loadError && !items.length" class="rounded-xl border border-dashed border-white-08 bg-white-02 px-6 py-12 text-center text-sm text-white-35">
         {{ t('noResults') }}
       </p>
 

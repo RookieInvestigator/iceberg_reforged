@@ -5,13 +5,12 @@
 // 重型模块（wallExport / wallSvg / qrcode）全动态 import，不进首屏包。
 import { ref, inject, computed } from 'vue';
 import { toPlainText } from '../../lib/richText'
-import { useStore } from '@nanostores/vue';
 import BaseModal from './BaseModal.vue';
 import { useI18n } from '../../lib/useI18n';
 import { fontSize, floatMode } from '../../lib/settingsStore';
 import {
   RENDER_ITEMS_KEY, FILTER_VISIBLE_KEY, TIER_ORDER_KEY,
-  CATEGORY_COLORS_KEY, TAG_MAP_KEY,
+  CATEGORY_COLORS_KEY, TAG_MAP_KEY, ENSURE_ALL_SHARDS_KEY,
 } from '../../lib/injectionKeys';
 import type { RenderItem } from '../../lib/injectionKeys';
 import { V2_EXPORT_METRICS } from '../../lib/export/exportMetrics';
@@ -30,6 +29,7 @@ const filterVisibleRef = inject(FILTER_VISIBLE_KEY, null);
 const tierOrderRef = inject(TIER_ORDER_KEY, null);
 const categoryColorsRef = inject(CATEGORY_COLORS_KEY, null);
 const tagMapRef = inject(TAG_MAP_KEY, null);
+const ensureAllShards = inject(ENSURE_ALL_SHARDS_KEY, null);
 
 type Format = 'png' | 'svg' | 'yaml' | 'html';
 type SliceMode = 'full' | 'tier' | 'even';
@@ -66,7 +66,7 @@ function collectInput(): LayoutBuildOptions | null {
   if (!items.length) return null;
   const probe = document.querySelector('.iceberg-item');
   const cs = probe ? getComputedStyle(probe) : null;
-  const fs = useStore(fontSize).value;
+  const fs = fontSize.value;
   const fontPx = cs ? parseFloat(cs.fontSize) || 18.4 : (FONT_PX_FALLBACK[fs] || 16) * V2_EXPORT_METRICS.chipFontScale;
   const fontFamily = cs?.fontFamily || '"Noto Sans SC", system-ui, sans-serif';
   const catColors = (categoryColorsRef || {}) as Record<string, string>;
@@ -110,7 +110,7 @@ function collectInput(): LayoutBuildOptions | null {
       legendColor: cssVar('--white-85', 'var(--white-85)'),
       tagPillBg: cssVar('--white-06', 'var(--white-06)'),
       emojiRatio: V2_EXPORT_METRICS.emojiRatio,
-      float: useStore(floatMode).value !== 'none',
+      float: floatMode.value !== 'none',
     },
     state: { visible: filterVisibleRef?.value ?? null },
     widthPx: widthPx.value,
@@ -132,7 +132,7 @@ async function run(fn: () => Promise<void>): Promise<void> {
   if (working.value) return;
   working.value = true;
   try {
-    await fontsReady();
+    await Promise.all([fontsReady(), ensureAllShards ? ensureAllShards() : Promise.resolve()]);
     await fn();
   } catch {
     alert(t('exportFail'));
@@ -142,9 +142,9 @@ async function run(fn: () => Promise<void>): Promise<void> {
 }
 
 async function doExportPng(): Promise<void> {
-  const input = collectInput();
-  if (!input) return;
   await run(async () => {
+    const input = collectInput();
+    if (!input) return;
     const { exportWallPng } = await import('../../lib/export/wallExport');
     await exportWallPng({
       ...input, filename: stampName('png'),
@@ -154,9 +154,9 @@ async function doExportPng(): Promise<void> {
 }
 
 async function doExportSvg(): Promise<void> {
-  const input = collectInput();
-  if (!input || !input.footer) return;
   await run(async () => {
+    const input = collectInput();
+    if (!input || !input.footer) return;
     const [{ buildWallLayout }, { renderWallSvg, downloadTextFile }, { default: QRCode }] = await Promise.all([
       import('../../lib/export/wallExport'),
       import('../../lib/export/wallSvg'),
@@ -169,11 +169,11 @@ async function doExportSvg(): Promise<void> {
 }
 
 async function doExportYaml(): Promise<void> {
-  const items = (renderItemsRef?.value || []) as RenderItem[];
-  const vis = filterVisibleRef?.value ?? null;
-  const list = vis ? items.filter((it) => vis.has(it.id)) : items;
-  if (!list.length) return;
   await run(async () => {
+    const items = (renderItemsRef?.value || []) as RenderItem[];
+    const vis = filterVisibleRef?.value ?? null;
+    const list = vis ? items.filter((it) => vis.has(it.id)) : items;
+    if (!list.length) return;
     const [{ dumpEntriesYaml, toYamlEntries }, { downloadTextFile }] = await Promise.all([
       import('../../lib/export/exportYaml'),
       import('../../lib/export/wallSvg'),
@@ -183,11 +183,11 @@ async function doExportYaml(): Promise<void> {
 }
 
 async function doExportHtml(): Promise<void> {
-  const input = collectInput();
-  if (!input) return;
-  // HTML 无画布上限，用窄幅单独布局（1200），手机直读友好
-  input.widthPx = 1200;
   await run(async () => {
+    const input = collectInput();
+    if (!input) return;
+    // HTML 无画布上限，用窄幅单独布局（1200），手机直读友好
+    input.widthPx = 1200;
     const [{ buildWallLayout }, { renderWallHtml }, { downloadTextFile }, { default: QRCode }] = await Promise.all([
       import('../../lib/export/wallExport'),
       import('../../lib/export/wallHtml'),

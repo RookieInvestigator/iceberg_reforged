@@ -14,7 +14,7 @@ vi.mock('./supabase', () => ({
 // authStore 的 isSupabaseReady 来自 userState（不经过 supabase mock），
 // CI 无 .env 时真实实现会返回 false 导致同步提前退出 —— 测试必须显式 mock。
 vi.mock('./userState', async () => {
-  const { atom } = await import('nanostores')
+  const { atom } = await import('./reactiveAtom')
   return {
     user: atom(null),
     isSupabaseReady: () => true,

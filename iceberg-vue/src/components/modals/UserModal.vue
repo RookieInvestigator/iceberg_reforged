@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
-import { useStore } from '@nanostores/vue'
 import { user as userAtom, signUp, signInWithPassword, signInWithOtp, updateNickname, signOut, syncFavoritesWithCloud } from '../../lib/authStore'
 import { fetchUserStats } from '../../lib/supabaseData'
 import { fetchMyFeedback, deleteFeedback, type FeedbackRow } from '../../lib/feedbackData'
@@ -16,7 +15,7 @@ import TermsModal from './TermsModal.vue'
 
 const emit = defineEmits(['close'])
 const { t } = useI18n()
-const u = useStore(userAtom)
+const u = userAtom
 const tab = ref<'login' | 'register'>('login')
 
 const nick = ref('')

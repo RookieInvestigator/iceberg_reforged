@@ -20,3 +20,11 @@ app.component('MirrorText', MirrorText)
 
 app.use(router)
 app.mount('#app')
+
+if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    const base = import.meta.env.BASE_URL || '/'
+    const normBase = base.endsWith('/') ? base : `${base}/`
+    void navigator.serviceWorker.register(`${normBase}sw.js`, { scope: normBase }).catch(() => {})
+  })
+}

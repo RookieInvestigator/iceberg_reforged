@@ -5,12 +5,12 @@ import { applySeoMeta, cleanCanonicalPath, resolveRouteSeo } from '../lib/seo'
 const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
   routes: [
-    // 主图：V3（第三代实现）。旧版主图整体迁往 /legacy，/v2、/v3 是历史入口的重定向
+    // 主图：V3（第三代实现）。历史入口（/legacy, /v2, /v3, /minimal）统一重定向至主图
     { path: '/',             component: () => import('../views/v3/IndexV3View.vue') },
-    { path: '/legacy',       component: () => import('../views/v2/IndexNextView.vue') },
-    { path: '/v2',           redirect: '/legacy' },
+    { path: '/legacy',       redirect: '/' },
+    { path: '/v2',           redirect: '/' },
     { path: '/v3',           redirect: '/' },
-    // 第一代主图入口保留为重定向，老书签不 404（归档见 data/archive/legacy-v1-2026-10/）
+    // 第一代主图入口保留为重定向，老书签不 404
     { path: '/home',         component: () => import('../views/HomeView.vue') },
     { path: '/handbook',     component: () => import('../views/HandbookView.vue') },
     { path: '/features',     component: () => import('../views/FeaturesView.vue') },
@@ -18,16 +18,17 @@ const router = createRouter({
     // 分类聚合页：词条没有独立 URL（深链是 #id 的 hash），全站可索引正文一度只有 8 页。
     // 按 15 个分类聚合后，1461 条正文全部落在真实 URL 上（体积约等于逐条预渲染的 1/22）。
     { path: '/category/:slug',   component: () => import('../views/CategoryView.vue') },
-    { path: '/minimal',      redirect: '/legacy' },
+    { path: '/minimal',      redirect: '/' },
     { path: '/on-this-day',  component: () => import('../views/OnThisDayView.vue') },
     // 沉浸式全屏画面：AppShell 据此隐藏公告条与自动弹窗（3D 冰山 / 古籍 / 星图）
     { path: '/ancient-book', component: () => import('../views/AncientBookV2View.vue'), meta: { immersive: true } },
-    { path: '/ancient-book-v1', component: () => import('../views/AncientBookView.vue'), meta: { immersive: true } },
+    { path: '/ancient-book-v1', redirect: '/ancient-book' },
     // 词条星图：把词条按语义实体（地名 / 时间 / 名词 / 平台）摊在一张无限星图上，
     // 与 3D 冰山同为沉浸式全屏画面。旧路径 /words 保留重定向，老链接不 404。
     { path: '/stars',        component: () => import('../views/WordsView.vue'), meta: { immersive: true } },
     { path: '/words',        redirect: '/stars' },
     { path: '/3d',           component: () => import('../views/Iceberg3DView.vue'), meta: { immersive: true } },
+    { path: '/dive',         redirect: '/3d?mode=dive' },
     { path: '/:pathMatch(.*)*', component: () => import('../views/NotFoundView.vue') },
   ],
   // 不配置的话浏览器保持原 scrollY：从长长的分类页滚到底点另一个分类，新页面直接停在
@@ -54,8 +55,6 @@ if (import.meta.env.DEV) {
   // 开发模式：词条数据总览（分布 / 质量 / 手册覆盖），生产构建不产出
   router.addRoute({ path: '/dev-data', component: () => import('../views/DevDataView.vue'), meta: { devTool: true } })
   router.addRoute({ path: '/feedback-review', component: () => import('../views/FeedbackReviewView.vue'), meta: { devTool: true } })
-  // 深潜巡游（/dive）：实验性 WebGL 页面，仅限本地开发访问，生产构建不产出路由与 chunk
-  router.addRoute({ path: '/dive', component: () => import('../views/SubmarineDiveView.vue') })
 }
 
 // P1-13：消费 404.html 重定向携带的 ?r=（原始 path + search + hash 的一次 encodeURIComponent），

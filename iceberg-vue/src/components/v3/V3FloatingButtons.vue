@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { inject, ref } from 'vue'
 import { useEventListener } from '@vueuse/core'
-import { useStore } from '@nanostores/vue'
 import { Filter, Shuffle, Settings, ArrowUp } from '@lucide/vue'
 import { useI18n } from '../../lib/useI18n'
 import { showRandomBtn, immersiveMode, reducedMotion, hasActiveFilterAtom } from '../../lib/v3/store'
@@ -11,9 +10,9 @@ const ctx = inject(V3_CTX_KEY)
 if (!ctx) throw new Error('[V3FloatingButtons] 缺少 V3_CTX_KEY')
 
 const { t } = useI18n()
-const showRandom = useStore(showRandomBtn)
-const immersive = useStore(immersiveMode)
-const filterActive = useStore(hasActiveFilterAtom)
+const showRandom = showRandomBtn
+const immersive = immersiveMode
+const filterActive = hasActiveFilterAtom
 const scrolled = ref(false)
 
 let scrollTick = 0
