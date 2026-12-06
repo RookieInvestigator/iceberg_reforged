@@ -7,8 +7,9 @@ import { showRandomBtn, immersiveMode, hasActiveFilterAtom } from '../../lib/v3/
 import { prefersReducedMotion } from '../../lib/motion'
 import { V3_CTX_KEY } from '../../lib/v3/keys'
 
-const ctx = inject(V3_CTX_KEY)
-if (!ctx) throw new Error('[V3FloatingButtons] 缺少 V3_CTX_KEY')
+const injectedCtx = inject(V3_CTX_KEY)
+if (!injectedCtx) throw new Error('[V3FloatingButtons] 缺少 V3_CTX_KEY')
+const ctx = injectedCtx
 
 const { t } = useI18n()
 const showRandom = showRandomBtn
@@ -31,7 +32,7 @@ function scrollTop() {
 }
 
 function scrollBottom() {
-  window.scrollTo({ top: document.documentElement.scrollHeight, behavior: prefersReducedMotion() ? 'auto' : 'smooth' })
+  void ctx.scrollToBottom?.()
 }
 
 useEventListener(window, 'scroll', onScroll, { passive: true })

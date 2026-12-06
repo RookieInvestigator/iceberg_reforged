@@ -89,13 +89,26 @@ const curTierText = computed(() => {
 
 // 输入防抖写回 filterStore.searchQuery
 let inputTimer = 0
+// 中文输入法组字中：期间不把中间态写回 store（避免打断 composition 造成重复字符），也不把按键当站点动作
+let composing = false
+
 function onSearchInput(e: Event) {
   const v = (e.target as HTMLInputElement).value
+  if (composing) return
   window.clearTimeout(inputTimer)
   inputTimer = window.setTimeout(() => searchQuery.set(v), 150)
   suggestIdx.value = 0
   if (v.trim()) suggestOpen.value = true
   else suggestOpen.value = false
+}
+
+function onCompositionStart() {
+  composing = true
+}
+
+function onCompositionEnd(e: CompositionEvent) {
+  composing = false
+  onSearchInput(e)
 }
 
 function onSearchFocus() {
@@ -148,6 +161,8 @@ function switchToFuzzy() {
 }
 
 function onSearchKey(e: KeyboardEvent) {
+  // 组字期间的 Enter（上屏）/ 方向键（选候选）/ Esc（取消组字）一律交给输入法，避免同一次按键被处理两次
+  if (e.isComposing || composing || e.keyCode === 229) return
   if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
     e.preventDefault()
     if (!suggestOpen.value) { suggestOpen.value = true; return }
@@ -157,12 +172,17 @@ function onSearchKey(e: KeyboardEvent) {
       ? Math.min(suggestIdx.value + 1, n - 1)
       : Math.max(suggestIdx.value - 1, 0)
   } else if (e.key === 'Enter') {
+    if (e.repeat) return
     if (suggestOpen.value && rows.value.length) {
       e.preventDefault()
       chooseRow(rows.value[suggestIdx.value] || rows.value[0])
     }
   } else if (e.key === 'Escape') {
-    suggestOpen.value = false
+    if (e.repeat) return
+    // 单一监听入口：阻止冒泡到 window 级快捷键协调器，避免同一次 Escape 被处理两次
+    e.preventDefault()
+    e.stopPropagation()
+    closeDropdowns()
     inputRef.value?.blur()
   }
 }
@@ -424,6 +444,8 @@ defineExpose({ togglePanel, focusSearch, closeDropdowns, panelOpen })
           spellcheck="false"
           :aria-label="t('search')"
           @input="onSearchInput"
+          @compositionstart="onCompositionStart"
+          @compositionend="onCompositionEnd"
           @focus="onSearchFocus"
           @blur="onSearchBlur"
           @keydown="onSearchKey"
@@ -478,7 +500,7 @@ defineExpose({ togglePanel, focusSearch, closeDropdowns, panelOpen })
         <span class="v3-nav-sep v3-nav-hide-sm" aria-hidden="true" />
         <button
           type="button"
-          class="v3-nav-tool"
+          class="v3-nav-tool v3-nav-filterbtn"
           :class="{ on: panelOpen || hasActive }"
           :aria-expanded="panelOpen"
           @click="togglePanel('bar')"
@@ -541,3 +563,14 @@ defineExpose({ togglePanel, focusSearch, closeDropdowns, panelOpen })
     </transition>
   </div>
 </template>
+
+<style scoped>
+/* 筛选弹窗触发器：透明伪元素把命中区向外扩一圈（不改视觉、不占布局，仍在导航条自身盒内，
+   不会拦截下方内容的点击与滚动；键盘可达性与 aria-expanded 保持不变） */
+.v3-nav-filterbtn { position: relative; }
+.v3-nav-filterbtn::before {
+  content: '';
+  position: absolute;
+  inset: -8px -6px;
+}
+</style>

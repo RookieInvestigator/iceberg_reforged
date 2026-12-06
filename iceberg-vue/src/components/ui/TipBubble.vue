@@ -9,6 +9,8 @@ import { clearFixedTip, placeFixedTip } from '../../lib/fitTip'
 const props = defineProps<{
   /** 气泡文案；空串则不渲染气泡（也不占位） */
   text?: string
+  /** 单行省略号截断：胶囊名称这类短标签用，长名不再把气泡撑大 */
+  truncate?: boolean
 }>()
 
 const root = ref<HTMLElement | null>(null)
@@ -114,7 +116,7 @@ onScopeDispose(() => {
         v-if="text"
         ref="tipRef"
         class="tip-bubble"
-        :class="{ 'tip-bubble--open': open, 'tip-bubble--below': below, 'surface-light': isLight }"
+        :class="{ 'tip-bubble--open': open, 'tip-bubble--below': below, 'tip-bubble--truncate': truncate, 'surface-light': isLight }"
         role="tooltip"
       >{{ text }}</span>
     </Teleport>
@@ -160,6 +162,13 @@ onScopeDispose(() => {
   visibility: visible;
   transform: translateY(0);
   transition: opacity 0.16s ease, transform 0.16s ease, visibility 0s;
+}
+.tip-bubble.tip-bubble--truncate {
+  max-width: min(220px, calc(100vw - 16px));
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  overflow-wrap: normal;
 }
 .tip-bubble.tip-bubble--below {
   transform: translateY(-4px);

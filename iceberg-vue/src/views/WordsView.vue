@@ -717,6 +717,9 @@ onActivated(() => {
   updateViewportFlags()
   syncWordsSeo(currentView.value)
   renderer.value?.resume()
+  // 键盘监听跟随激活生命周期：先移除再添加，保证同一时刻只有一个监听（keep-alive 首次挂载时 onActivated 也会触发）
+  window.removeEventListener('keydown', onKey)
+  window.addEventListener('keydown', onKey)
 })
 
 onDeactivated(() => {
@@ -724,6 +727,7 @@ onDeactivated(() => {
   syncedHoverId.value = null
   categoryMenuOpen.value = false
   renderer.value?.pause()
+  window.removeEventListener('keydown', onKey)
 })
 
 onUnmounted(() => {

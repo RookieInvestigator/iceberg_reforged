@@ -71,6 +71,8 @@ export interface V3Context {
   closeEntry: () => void
   pickAndShowRandom: () => void
   jumpTier: (name: string) => void
+  /** 「到底部」：先让墙挂载全部层、等布局落定后再滚动，并在高度继续增长时校正 */
+  scrollToBottom?: () => Promise<void>
   toggleFilterPanel: (source?: 'fab' | 'bar') => void
   openSettings: () => void
   openShortcuts: () => void

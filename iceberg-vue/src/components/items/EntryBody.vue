@@ -2,13 +2,12 @@
 import { computed, inject, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ExternalLink } from '@lucide/vue'
-import handbookRaw from '../../data/handbook.md?raw'
 import { isSafeHttpUrl } from '../../lib/data'
 import type { ContributorRecord, ExtraRecord, ReadingRecord } from '../../lib/iceberg/appendix'
 import { pickLinks } from '../../lib/iceberg/entryLinks'
 import type { EntryView } from '../../lib/iceberg/entryView'
 import { extraBadges } from '../../lib/iceberg/extraCategories'
-import { getCriteriaDescMap, getShortMap, handbookLink, toPlainText } from '../../lib/handbook'
+import { handbookLink } from '../../lib/handbook'
 import {
   CATEGORY_COLORS_KEY,
   CONTRIBUTORS_MAP_KEY,
@@ -49,20 +48,6 @@ const readingMap = inject(READING_MAP_KEY, new Map<string, ReadingRecord[]>())
 // Inject extra/contributors passively so children (EntryMarks) continue to find them when provided
 inject(EXTRA_MAP_KEY, new Map<string, ExtraRecord[]>())
 inject(CONTRIBUTORS_MAP_KEY, new Map<string, ContributorRecord[]>())
-
-const shortMap = getShortMap(handbookRaw)
-const criteriaDescMap = getCriteriaDescMap(handbookRaw)
-
-function criteriaTip(term: string): string {
-  const short = shortMap[term]
-  if (short) return toPlainText(short).trim()
-  const full = criteriaDescMap[term]
-  if (!full) return ''
-  const plain = toPlainText(full).trim()
-  const first = plain.split(/[。！？\n]/)[0]?.trim()
-  if (!first) return plain
-  return plain.length > first.length && plain.startsWith(first) ? `${first}。` : plain
-}
 
 const handbookFrom = computed(() => {
   if (route.path === '/') return 'v3'
@@ -111,7 +96,7 @@ watch(commentWrap, (el) => {
     <div class="meta-row">
       <span v-if="item.tier" class="meta-item meta-chip meta-chip--tier">{{ item.tier }}</span>
 
-      <TipBubble v-if="item.category" :text="criteriaTip(item.category)">
+      <TipBubble v-if="item.category" :text="item.category" truncate>
         <router-link
           :to="handbookLink('criteria', item.category, handbookFrom)"
           class="meta-item meta-chip meta-chip--category"
@@ -122,7 +107,7 @@ watch(commentWrap, (el) => {
         </router-link>
       </TipBubble>
 
-      <TipBubble v-for="extra in secondaryCategories" :key="extra.category" :text="criteriaTip(extra.category)">
+      <TipBubble v-for="extra in secondaryCategories" :key="extra.category" :text="extra.category" truncate>
         <router-link
           :to="handbookLink('criteria', extra.category, handbookFrom)"
           class="meta-item meta-chip meta-chip--category"
@@ -133,7 +118,7 @@ watch(commentWrap, (el) => {
         </router-link>
       </TipBubble>
 
-      <TipBubble v-for="tag in item.tags || []" :key="tag" :text="criteriaTip(tag)">
+      <TipBubble v-for="tag in item.tags || []" :key="tag" :text="tag" truncate>
         <router-link
           :to="handbookLink('criteria', tag, handbookFrom)"
           class="meta-item meta-chip meta-chip--tag"

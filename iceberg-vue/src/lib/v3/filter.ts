@@ -1,4 +1,5 @@
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
+import { useIntervalFn } from '@vueuse/core'
 import { itemCategories } from '../iceberg/extraCategories'
 import type { V3FilterResult, V3Item } from './keys'
 import {
@@ -131,7 +132,11 @@ export function useV3Filter(
   const favF = favFilter
   const favList = favorites
   const mode = filterMode
-  const newCutoff = Date.now() / 1000 - NEW_MARK_WINDOW_DAYS * 86400
+  // 「N 天内新增」的截止时间要随时间推进：长会话里不能一直沿用进入页面时的值
+  const newCutoff = ref(Date.now() / 1000 - NEW_MARK_WINDOW_DAYS * 86400)
+  useIntervalFn(() => {
+    newCutoff.value = Date.now() / 1000 - NEW_MARK_WINDOW_DAYS * 86400
+  }, 60_000)
 
   const snapshot = computed<V3FilterSnapshot>(() => {
     const normalizedFavs = favF.value
@@ -148,7 +153,7 @@ export function useV3Filter(
       spl: spl.value,
       favF: favF.value,
       favSet: normalizedFavs,
-      newCutoff,
+      newCutoff: newCutoff.value,
     }
   })
 

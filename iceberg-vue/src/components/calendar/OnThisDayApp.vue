@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
+import { ref, computed, watch, onActivated, onDeactivated, onMounted, onUnmounted, nextTick } from 'vue'
 import { ChevronLeft, ChevronRight, ArrowUpRight, ArrowRight, Search, X } from '@lucide/vue'
 import { useRoute, useRouter } from 'vue-router'
 import { detailMode } from '../../lib/settingsStore'
@@ -225,6 +225,14 @@ function onKeyDown(e: KeyboardEvent) {
 onMounted(() => {
   window.addEventListener('keydown', onKeyDown)
   document.dispatchEvent(new CustomEvent('vue-ready'))
+})
+onActivated(() => {
+  // 键盘监听跟随激活生命周期：先移除再添加，保证同一时刻只有一个监听（keep-alive 首次挂载时 onActivated 也会触发）
+  window.removeEventListener('keydown', onKeyDown)
+  window.addEventListener('keydown', onKeyDown)
+})
+onDeactivated(() => {
+  window.removeEventListener('keydown', onKeyDown)
 })
 onUnmounted(() => {
   window.removeEventListener('keydown', onKeyDown)

@@ -144,6 +144,21 @@ export class Iceberg3DEngine {
   private disposed = false
   private dirty = true
   private introTweenActive = false
+  /** 上一帧是否有补间在跑：补间结束后的下一帧必须再出一帧，保证终值被渲染 */
+  private wasAnimating = false
+
+  // 出图快照：相机 / 聚焦光环与上次出图时不同即重绘。
+  // 脏标记按需渲染下，拖拽 / 缩放 / 聚焦补间终值 / resize 都靠它兜底，
+  // 不会因为「没有补间动画」而永远不重绘。
+  private lastCamPos = new THREE.Vector3()
+  private lastCamQuat = new THREE.Quaternion()
+  private lastCamTarget = new THREE.Vector3()
+  private lastCamAspect = 0
+  private lastViewOffset = { enabled: false, x: 0, y: 0 }
+  private lastRingVisible = false
+  private lastRingPos = new THREE.Vector3()
+  private lastRingQuat = new THREE.Quaternion()
+  private lastRingScale = 0
 
   private icebergGroup!: THREE.Group
   private rings: RingData[] = []
@@ -201,6 +216,61 @@ export class Iceberg3DEngine {
 
   private markDirty = () => {
     this.dirty = true
+  }
+
+  /** 相机 / 聚焦光环相对上次出图是否有变化（用户驱动的任何位移都靠它触发一次渲染） */
+  private detectVisualChange(): void {
+    const view = this.camera.view
+    const viewEnabled = !!view && view.enabled
+    const offsetX = view && view.enabled ? view.offsetX : 0
+    const offsetY = view && view.enabled ? view.offsetY : 0
+    if (
+      this.lastCamPos.distanceToSquared(this.camera.position) > 1e-12 ||
+      1 - Math.abs(this.lastCamQuat.dot(this.camera.quaternion)) > 1e-9 ||
+      this.lastCamTarget.distanceToSquared(this.controls.target) > 1e-12 ||
+      this.lastCamAspect !== this.camera.aspect ||
+      this.lastViewOffset.enabled !== viewEnabled ||
+      this.lastViewOffset.x !== offsetX ||
+      this.lastViewOffset.y !== offsetY
+    ) {
+      this.dirty = true
+    }
+
+    const ring = this.focusRing
+    if (
+      this.lastRingVisible !== ring.visible ||
+      this.lastRingPos.distanceToSquared(ring.position) > 1e-12 ||
+      1 - Math.abs(this.lastRingQuat.dot(ring.quaternion)) > 1e-9 ||
+      this.lastRingScale !== ring.scale.x
+    ) {
+      this.dirty = true
+    }
+  }
+
+  /** 出图后记录当前相机 / 光环状态，作为下一帧的脏判定基线 */
+  private snapshotVisualState(): void {
+    const view = this.camera.view
+    const viewEnabled = !!view && view.enabled
+    this.lastCamPos.copy(this.camera.position)
+    this.lastCamQuat.copy(this.camera.quaternion)
+    this.lastCamTarget.copy(this.controls.target)
+    this.lastCamAspect = this.camera.aspect
+    this.lastViewOffset.enabled = viewEnabled
+    this.lastViewOffset.x = view && view.enabled ? view.offsetX : 0
+    this.lastViewOffset.y = view && view.enabled ? view.offsetY : 0
+    this.lastRingVisible = this.focusRing.visible
+    this.lastRingPos.copy(this.focusRing.position)
+    this.lastRingQuat.copy(this.focusRing.quaternion)
+    this.lastRingScale = this.focusRing.scale.x
+  }
+
+  /** 保证只有一条 rAF 循环：先取消仍在排队的旧回调再启动，避免双循环失控 */
+  private restartLoop(): void {
+    if (this.animationId) {
+      cancelAnimationFrame(this.animationId)
+      this.animationId = 0
+    }
+    this.animate()
   }
 
   init(): void {
@@ -394,8 +464,9 @@ export class Iceberg3DEngine {
       this.container.style.cursor = 'crosshair'
     } else {
       this.container.style.cursor = 'grab'
-      this.dirty = true
     }
+    // 模式切换必须出图（切回轨道模式后不能停在上一帧）
+    this.dirty = true
 
     if (hadFocus) {
       this.onFocusChange(null)
@@ -872,9 +943,24 @@ export class Iceberg3DEngine {
     const targetScale = baseScale * 4
 
     killTweensOf(this.ringPosObj)
+    killTweensOf(this.ringScaleObj)
     this.ringPosObj.x = oldPos.x
     this.ringPosObj.y = oldPos.y
     this.ringPosObj.z = oldPos.z
+
+    if (prefersReducedMotion()) {
+      // 减弱动效：不播过渡，直接落到终值并出图
+      this.ringPosObj.x = worldPos.x
+      this.ringPosObj.y = worldPos.y
+      this.ringPosObj.z = worldPos.z
+      this.focusRing.position.set(worldPos.x, worldPos.y, worldPos.z)
+      this.ringPosAnimating = false
+      this.ringScaleObj.s = targetScale
+      this.focusRing.scale.setScalar(targetScale)
+      this.dirty = true
+      return
+    }
+
     this.ringPosAnimating = true
     to(this.ringPosObj, {
       x: worldPos.x,
@@ -892,7 +978,6 @@ export class Iceberg3DEngine {
       },
     })
 
-    killTweensOf(this.ringScaleObj)
     this.ringScaleObj.s = wasVisible ? this.focusRing.scale.x : 0
     to(this.ringScaleObj, {
       s: targetScale,
@@ -900,6 +985,9 @@ export class Iceberg3DEngine {
       ease: wasVisible ? 'power2.out' : 'back.out(1.4)',
       onUpdate: () => {
         this.focusRing.scale.setScalar(this.ringScaleObj.s)
+        this.dirty = true
+      },
+      onComplete: () => {
         this.dirty = true
       },
     })
@@ -919,20 +1007,28 @@ export class Iceberg3DEngine {
     killTweensOf(this.ringPosObj)
     this.ringPosAnimating = false
     killTweensOf(this.ringScaleObj)
-    this.ringScaleObj.s = this.focusRing.scale.x
-    to(this.ringScaleObj, {
-      s: 0,
-      duration: 0.3,
-      ease: 'power2.in',
-      onUpdate: () => {
-        this.focusRing.scale.setScalar(this.ringScaleObj.s)
-        this.dirty = true
-      },
-      onComplete: () => {
-        this.focusRing.visible = false
-        this.dirty = true
-      },
-    })
+
+    if (prefersReducedMotion()) {
+      // 减弱动效：不播收起过渡，直接隐藏并出图
+      this.ringScaleObj.s = 0
+      this.focusRing.scale.setScalar(0)
+      this.focusRing.visible = false
+    } else {
+      this.ringScaleObj.s = this.focusRing.scale.x
+      to(this.ringScaleObj, {
+        s: 0,
+        duration: 0.3,
+        ease: 'power2.in',
+        onUpdate: () => {
+          this.focusRing.scale.setScalar(this.ringScaleObj.s)
+          this.dirty = true
+        },
+        onComplete: () => {
+          this.focusRing.visible = false
+          this.dirty = true
+        },
+      })
+    }
 
     this.dirty = true
     this.onFocusChange(null)
@@ -1167,7 +1263,14 @@ export class Iceberg3DEngine {
       isTweening(this.ringScaleObj) ||
       this.introTweenActive
 
-    if (this.dirty || activeTweens) {
+    // 用户驱动的任何状态变化（拖拽 / 缩放 / 聚焦补间终值 / resize）都兜底成一次重绘
+    this.detectVisualChange()
+
+    // 补间刚结束的那一帧也必须出图：终值由补间回调写入，但回调不一定都置 dirty
+    const shouldRender = this.dirty || activeTweens || this.wasAnimating
+    this.wasAnimating = activeTweens
+
+    if (shouldRender) {
       this.dirty = false
       try {
         this.composer.render()
@@ -1183,6 +1286,8 @@ export class Iceberg3DEngine {
         this.renderer.render(this.focusScene, this.camera)
         this.renderer.autoClear = true
       }
+
+      this.snapshotVisualState()
     }
 
     this.animationId = requestAnimationFrame(this.animate)
@@ -1230,7 +1335,7 @@ export class Iceberg3DEngine {
     this.renderPaused = false
     this.dirty = true
     this.onContextRestoredCb?.()
-    this.animate()
+    this.restartLoop()
   }
 
   pause(): void {
@@ -1244,7 +1349,7 @@ export class Iceberg3DEngine {
     if (this.renderPaused) {
       this.renderPaused = false
       this.dirty = true
-      this.animate()
+      this.restartLoop()
     }
   }
 

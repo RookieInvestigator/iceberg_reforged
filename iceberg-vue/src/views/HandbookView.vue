@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // 术语表 — 页首标签切换 + 分类/标签分离 + 关键词搜索 + A-Z 快速跳转 + 术语互链 + 代表词条示例
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onActivated, onDeactivated, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ArrowLeft, ArrowUpRight, Search, X } from '@lucide/vue'
 import type { IcebergMeta } from '../lib/data'
@@ -437,6 +437,14 @@ onMounted(() => {
   window.addEventListener('scroll', onSpyScroll, { passive: true })
   window.addEventListener('keydown', onGlobalKeydown)
   onSpyScroll()
+})
+onActivated(() => {
+  // 键盘监听跟随激活生命周期：先移除再添加，保证同一时刻只有一个监听（keep-alive 首次挂载时 onActivated 也会触发）
+  window.removeEventListener('keydown', onGlobalKeydown)
+  window.addEventListener('keydown', onGlobalKeydown)
+})
+onDeactivated(() => {
+  window.removeEventListener('keydown', onGlobalKeydown)
 })
 onUnmounted(() => {
   window.removeEventListener('scroll', onSpyScroll)

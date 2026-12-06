@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useIntervalFn } from '@vueuse/core'
 import { useI18n } from '../../lib/useI18n'
 import { V3_CTX_KEY, type V3Item } from '../../lib/v3/keys'
 import { resolveV3Id } from '../../lib/v3/dataSource'
@@ -40,7 +41,13 @@ const effectiveMode = computed<'hide' | 'dim'>(() => (fltMode.value === 'dim' ? 
 const readIdSet = computed(() => new Set(readList.value.map((id) => resolveV3Id(ds.value, id))))
 const favIdSet = computed(() => new Set(favList.value.map((id) => resolveV3Id(ds.value, id))))
 const catShape = computed(() => buildCategoryShapeMap(ds.value.categoryColors))
-const newCutoff = computed(() => Date.now() / 1000 - NEW_MARK_WINDOW_DAYS * 86400)
+
+// 「N 天内新增」的 cutoff 随时间推移必须刷新：computed 没有任何响应式依赖会永久缓存，
+// 长会话里判定不会更新。改为定时推进的 ref，isNew / v-memo key 随之重算（口径与 lib/v3/filter.ts 一致）。
+const newCutoff = ref(Date.now() / 1000 - NEW_MARK_WINDOW_DAYS * 86400)
+useIntervalFn(() => {
+  newCutoff.value = Date.now() / 1000 - NEW_MARK_WINDOW_DAYS * 86400
+}, 60_000)
 
 // 散落模式洗牌序表：按「盐 + id」的哈希定序，而不是对当前已水合词条做整体洗牌。
 // 盐只在开启散落的那一刻生成一次；之后分片水合新增的词条只会按哈希插进序里，

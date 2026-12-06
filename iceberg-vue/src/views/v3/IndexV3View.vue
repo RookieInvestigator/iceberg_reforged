@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, provide, ref, shallowRef, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, provide, ref, shallowRef, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useEventListener } from '@vueuse/core'
 
@@ -316,23 +316,17 @@ async function openEntry(
   // 桌面 tooltip 模式：若为随机/深链定位，提前预取分片并滚动到词条后展示悬浮卡
   if (opts.preferHover) {
     prefetchTier(item.tierIndex)
-    wallRef.value?.flush()
-    const focusWithRetry = (tries: number) => {
-      const el = wallRef.value?.getEl(id)
-      const visible = !!el && el.isConnected && !el.classList.contains('is-hidden')
-      if (visible && el) {
-        el.scrollIntoView({ behavior: prefersReducedMotion() ? 'auto' : 'smooth', block: 'center' })
-        window.clearTimeout(randomTipTimer)
-        randomTipTimer = window.setTimeout(() => {
-          hoverEntryEl = el
-          void showHover(el, id)
-        }, 600)
-        return
-      }
-      if (tries > 0) requestAnimationFrame(() => focusWithRetry(tries - 1))
-      else void openEntryDialog(id)
-    }
-    requestAnimationFrame(() => focusWithRetry(6))
+    await settleWall(id)
+    if (unmounted) return
+    const el = await waitForEntryEl(id)
+    if (!el) { void openEntryDialog(id); return }
+    await scrollToElement(el, 'center')
+    if (unmounted) return
+    window.clearTimeout(randomTipTimer)
+    randomTipTimer = window.setTimeout(() => {
+      hoverEntryEl = el
+      void showHover(el, id)
+    }, 600)
     return
   }
 
@@ -389,6 +383,62 @@ function flushWall() {
   wallRef.value?.flush()
 }
 
+// ── 可靠滚动：渐进挂载 / 分片水合 / content-visibility 估算都会在滚动后继续改变布局，
+//    因此统一走「先挂载并水合 → 等布局落定 → 滚动 → 逐帧校正到落点稳定」的流程。 ──
+function nextFrame(): Promise<void> {
+  return new Promise((resolve) => {
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => resolve())
+    else window.setTimeout(resolve, 16)
+  })
+}
+
+/** 让墙挂载全部层并等布局落定；hydrateId 存在时先水合其所在分片，避免节点高度变化导致落点偏移。 */
+async function settleWall(hydrateId?: string) {
+  flushWall()
+  if (hydrateId) await ensureItemHydrated(hydrateId)
+  await nextTick()
+  await nextFrame()
+}
+
+/** 头部遮挡补偿沿用 CSS 里的 scroll-margin-top（.v3-tier 为 90px），避免在 JS 里重复写死高度。 */
+function scrollMarginTopOf(el: HTMLElement): number {
+  const raw = window.getComputedStyle(el).scrollMarginTop
+  const n = Number.parseFloat(raw)
+  return Number.isFinite(n) ? n : 0
+}
+
+function measureScrollTop(el: HTMLElement, block: 'start' | 'center'): number {
+  const rect = el.getBoundingClientRect()
+  const top = window.scrollY + rect.top
+  if (block === 'center') return top - Math.max(0, (window.innerHeight - rect.height) / 2)
+  return top - scrollMarginTopOf(el)
+}
+
+async function scrollToElement(el: HTMLElement, block: 'start' | 'center') {
+  const behavior: ScrollBehavior = prefersReducedMotion() ? 'auto' : 'smooth'
+  let last = measureScrollTop(el, block)
+  window.scrollTo({ top: last, behavior })
+  // 落点用「文档绝对偏移」衡量，与平滑动画进度无关；布局变化时重新瞄准，连续两帧稳定即收敛
+  let stable = 0
+  for (let pass = 0; pass < 60 && stable < 2; pass++) {
+    await nextFrame()
+    const top = measureScrollTop(el, block)
+    if (Math.abs(top - last) <= 1) { stable++; continue }
+    stable = 0
+    last = top
+    window.scrollTo({ top, behavior })
+  }
+}
+
+async function waitForEntryEl(id: string): Promise<HTMLElement | null> {
+  for (let tries = 0; tries < 6; tries++) {
+    const el = wallRef.value?.getEl(id)
+    if (el && el.isConnected) return el
+    await nextFrame()
+  }
+  return null
+}
+
 function doRandom() {
   const pool = filterResult.value.matched
   if (pool && pool.size === 0) {
@@ -403,14 +453,13 @@ function doRandom() {
   openEntry(id, { preferHover: true })
 }
 
-function jumpTier(name: string) {
-  flushWall()
-  const scrollTry = (tries: number) => {
-    const el = document.querySelector<HTMLElement>(`.v3-tier[data-tier="${CSS.escape(name)}"]`)
-    if (el) { el.scrollIntoView({ behavior: prefersReducedMotion() ? 'auto' : 'smooth', block: 'start' }); return }
-    if (tries > 0) requestAnimationFrame(() => scrollTry(tries - 1))
-  }
-  requestAnimationFrame(() => scrollTry(6))
+async function jumpTier(name: string) {
+  if (!(await whenReady()) || unmounted) return
+  // 目标层先挂载并水合，否则分片未加载 / DOM 未更新时测量出的落点会偏上
+  await settleWall(dataset.value.tiers[name]?.[0]?.id)
+  if (unmounted) return
+  const el = document.querySelector<HTMLElement>(`.v3-tier[data-tier="${CSS.escape(name)}"]`)
+  if (el) await scrollToElement(el, 'start')
 }
 
 async function readDeepLink() {
@@ -525,6 +574,28 @@ async function retryLoad(): Promise<boolean> {
   return ok
 }
 
+/** 「到底部」：渐进挂载未完成时页面高度只有前几层，必须先让墙挂载全部层再滚动，并在高度继续增长时校正。 */
+async function scrollToBottom(): Promise<void> {
+  if (!loaded.value) await whenReady()
+  if (unmounted) return
+  await settleWall()
+  if (unmounted) return
+  const behavior: ScrollBehavior = prefersReducedMotion() ? 'auto' : 'smooth'
+  const doc = document.documentElement
+  let last = doc.scrollHeight
+  window.scrollTo({ top: last, behavior })
+  // 底部层级渲染 / 分片水合会继续改变文档高度，逐帧校正直到高度稳定
+  let stable = 0
+  for (let pass = 0; pass < 60 && stable < 2; pass++) {
+    await nextFrame()
+    const height = doc.scrollHeight
+    if (Math.abs(height - last) <= 1) { stable++; continue }
+    stable = 0
+    last = height
+    window.scrollTo({ top: height, behavior })
+  }
+}
+
 const ctx: V3Context = {
   dataset,
   loading,
@@ -549,23 +620,48 @@ const ctx: V3Context = {
   ensureItemHydrated,
   isItemHydrating,
   toast,
+  scrollToBottom,
 }
 provide(V3_CTX_KEY, ctx)
 
 const unbindUrlAtoms: Array<() => void> = []
 let unmounted = false
 
-onMounted(async () => {
+// 鍏ㄥ眬涓庤瘝鏉″浜嬩欢濮旀墭锛氳窡闅?keep-alive 鐨勬縺娲?澶辨椿缁戝畾锛岄伩鍏嶅け娲诲悗浠嶅鐞嗘寜閿紙浼氫笌鍏跺畠瑙嗗浘鍙犲姞鎴愩€屽弻鍑汇€嶏級
+function bindGlobalListeners() {
+  // 鍏堟憳鍐嶆寕锛氬嵆浣块噸澶嶈皟鐢ㄤ篃涓嶄細鍙犲姞鐩戝惉
+  window.removeEventListener('keydown', onGlobalKey)
+  document.removeEventListener('open-item-modal', onOpenModalSignal)
   window.addEventListener('keydown', onGlobalKey)
   document.addEventListener('open-item-modal', onOpenModalSignal)
 
   strataEl = document.getElementById('v3-strata')
   if (strataEl) {
+    strataEl.removeEventListener('click', onWallClick)
+    strataEl.removeEventListener('mouseover', onWallMouseOver)
+    strataEl.removeEventListener('mouseleave', onWallMouseLeave)
+    strataEl.removeEventListener('keydown', onWallKeyDown)
     strataEl.addEventListener('click', onWallClick)
     strataEl.addEventListener('mouseover', onWallMouseOver)
     strataEl.addEventListener('mouseleave', onWallMouseLeave)
     strataEl.addEventListener('keydown', onWallKeyDown)
   }
+}
+
+function unbindGlobalListeners() {
+  window.removeEventListener('keydown', onGlobalKey)
+  document.removeEventListener('open-item-modal', onOpenModalSignal)
+  if (strataEl) {
+    strataEl.removeEventListener('click', onWallClick)
+    strataEl.removeEventListener('mouseover', onWallMouseOver)
+    strataEl.removeEventListener('mouseleave', onWallMouseLeave)
+    strataEl.removeEventListener('keydown', onWallKeyDown)
+    strataEl = null
+  }
+}
+
+onMounted(async () => {
+  bindGlobalListeners()
 
   if (!(await whenReady()) || unmounted) return
 
@@ -581,6 +677,14 @@ onMounted(async () => {
   document.dispatchEvent(new CustomEvent('vue-ready'))
 })
 
+onActivated(() => {
+  bindGlobalListeners()
+})
+
+onDeactivated(() => {
+  unbindGlobalListeners()
+})
+
 onBeforeUnmount(() => {
   unmounted = true
   while (unbindUrlAtoms.length) unbindUrlAtoms.pop()?.()
@@ -589,15 +693,7 @@ onBeforeUnmount(() => {
   window.clearTimeout(scrollBusyTimer)
   window.clearTimeout(deepLinkTimer)
   window.clearTimeout(randomTipTimer)
-  window.removeEventListener('keydown', onGlobalKey)
-  document.removeEventListener('open-item-modal', onOpenModalSignal)
-  if (strataEl) {
-    strataEl.removeEventListener('click', onWallClick)
-    strataEl.removeEventListener('mouseover', onWallMouseOver)
-    strataEl.removeEventListener('mouseleave', onWallMouseLeave)
-    strataEl.removeEventListener('keydown', onWallKeyDown)
-    strataEl = null
-  }
+  unbindGlobalListeners()
 })
 </script>
 

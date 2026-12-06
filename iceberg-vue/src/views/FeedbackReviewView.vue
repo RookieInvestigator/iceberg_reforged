@@ -7,7 +7,7 @@ import DevShell from '../components/dev/DevShell.vue';
 //   · 决定：localStorage + data/feedback/decisions.json（dev 中间件，data/ 不入库）
 //   · 落盘：**页面不写副表**，只导出决定 + 给出 CLI 命令，写副表由 apply_feedback.py 做（可 dry-run）
 // 键盘：J/K 或 ↑↓ 翻条 · A 采纳 · R 驳回 · S 待定 · Enter 下一条 · Backspace 撤销
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, onActivated, onDeactivated, onMounted, onUnmounted, ref, watch } from 'vue'
 import raw from '../data/iceberg.json'
 import { normalizeData, type IcebergItem } from '../lib/data'
 import { parseCSV } from '../lib/csv'
@@ -295,10 +295,11 @@ watch(fetchScope, (scope) => {
 })
 
 onMounted(async () => {
+  // 同步绑定：必须放在任何 await 之前，否则 await 期间视图失活/卸载后又会补挂监听，漏掉 onDeactivated/onUnmounted 的移除
+  window.addEventListener('keydown', onKey)
   decisions.value = loadDecisions()
   const disk = await loadDecisionsFromDisk()
   if (disk && Object.keys(disk).length) decisions.value = { ...disk, ...decisions.value }
-  window.addEventListener('keydown', onKey)
   // 探测落盘中间件：vite.config.ts 变更后 dev server 会重启，存在「重启竞态读到旧配置」的情况，
   // 此时 /__feedback-apply 不存在 —— 提前问一次，别等用户点了才报一句 404
   try {
@@ -310,6 +311,16 @@ onMounted(async () => {
     applyReady.value = false
   }
   await loadFromSupabase()
+})
+
+onActivated(() => {
+  // 键盘监听跟随激活生命周期：先移除再添加，保证同一时刻只有一个监听（keep-alive 首次挂载时 onActivated 也会触发）
+  window.removeEventListener('keydown', onKey)
+  window.addEventListener('keydown', onKey)
+})
+
+onDeactivated(() => {
+  window.removeEventListener('keydown', onKey)
 })
 
 onUnmounted(() => {
