@@ -1,10 +1,16 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import { clearTipFit, fitTipIntoView } from './fitTip'
+import { clearFixedTip, clearTipFit, fitTipIntoView, placeFixedTip } from './fitTip'
 
-function mockRect(el: HTMLElement, rect: { left: number; right: number }) {
+function mockRect(
+  el: HTMLElement,
+  rect: { left: number; right: number; top?: number; bottom?: number; height?: number },
+) {
+  const top = rect.top ?? 0
+  const bottom = rect.bottom ?? 0
+  const height = rect.height ?? bottom - top
   Object.defineProperty(el, 'getBoundingClientRect', {
     configurable: true,
-    value: () => ({ ...rect, top: 0, bottom: 0, width: rect.right - rect.left, height: 0 }),
+    value: () => ({ left: rect.left, right: rect.right, top, bottom, width: rect.right - rect.left, height }),
   })
 }
 
@@ -49,11 +55,49 @@ describe('fitTipIntoView', () => {
     expect(() => fitTipIntoView(null)).not.toThrow()
   })
 
-  it('clearTipFit 清除位移', () => {
+  it('clearTipFit 清除位移与下翻类', () => {
     mockRect(tip, { left: 40, right: 300 })
+    tip.classList.add('tip-bubble--below')
     fitTipIntoView(link)
     expect(tip.style.marginLeft).not.toBe('')
     clearTipFit(link)
     expect(tip.style.marginLeft).toBe('')
+    expect(tip.classList.contains('tip-bubble--below')).toBe(false)
+  })
+
+  it('支持 .v3-dlg-body 容器并在顶部空间不足时向下翻转', () => {
+    host.className = 'v3-dlg-body'
+    mockRect(host, { left: 100, right: 600, top: 100, bottom: 600 })
+    mockRect(link, { left: 120, right: 200, top: 118, bottom: 140 })
+    mockRect(tip, { left: 50, right: 310, top: 20, bottom: 112, height: 92 })
+    fitTipIntoView(link)
+    expect(tip.classList.contains('tip-bubble--below')).toBe(true)
+    expect(tip.style.marginLeft).toBe('58px')
+  })
+})
+
+describe('placeFixedTip', () => {
+  it('顶部空间充足时置于上方并居中，顶部不足时翻到下方且不越过视口左右边距', () => {
+    const anchor = document.createElement('span')
+    const tip = document.createElement('span')
+    document.body.append(anchor, tip)
+
+    mockRect(anchor, { left: 200, right: 280, top: 150, bottom: 174 })
+    mockRect(tip, { left: 0, right: 220, top: 0, bottom: 40 })
+    expect(placeFixedTip(anchor, tip)).toBe(false)
+    expect(tip.classList.contains('tip-bubble--below')).toBe(false)
+    expect(tip.style.left).toBe('130px')
+    expect(tip.style.top).toBe('104px')
+
+    mockRect(anchor, { left: 10, right: 60, top: 18, bottom: 40 })
+    expect(placeFixedTip(anchor, tip)).toBe(true)
+    expect(tip.classList.contains('tip-bubble--below')).toBe(true)
+    expect(tip.style.left).toBe('8px')
+    expect(tip.style.top).toBe('46px')
+
+    clearFixedTip(tip)
+    expect(tip.style.left).toBe('')
+    expect(tip.style.top).toBe('')
+    expect(tip.classList.contains('tip-bubble--below')).toBe(false)
   })
 })

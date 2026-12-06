@@ -20,12 +20,11 @@ withDefaults(
 const route = useRoute()
 
 const PAGES = [
-  { path: '/legacy', label: '旧版主图' },
   { path: '/dev-data', label: '数据总览' },
   { path: '/appendix-edit', label: '副表编辑' },
   { path: '/appendix-tables', label: '整表编辑' },
   { path: '/feedback-review', label: '反馈审核' },
-  { path: '/dive', label: '深潜巡游' },
+  { path: '/3d?mode=dive', label: '深潜巡游' },
 ] as const
 
 const isActive = computed(() => (path: string) => route.path === path)

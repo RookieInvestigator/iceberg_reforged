@@ -7,7 +7,6 @@
  */
 import { computed, onActivated, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useEventListener } from '@vueuse/core'
-import { useStore } from '@nanostores/vue'
 import { overlayActive } from '../../lib/overlayLock'
 import { reducedMotion as osReducedMotion } from '../../lib/motion'
 import { reducedMotion as userReducedMotion } from '../../lib/v3/store'
@@ -32,8 +31,8 @@ function fpsOverride(key: string, fallback: number): number {
   }
 }
 
-const isOverlay = useStore(overlayActive)
-const userReduced = useStore(userReducedMotion)
+const isOverlay = overlayActive
+const userReduced = userReducedMotion
 const isFrozen = computed(() => osReducedMotion.value || userReduced.value)
 
 const liquidFps = ref(IDLE_FPS)

@@ -126,3 +126,91 @@
   /* 关闭按钮触摸目标 ≥40×40px（padding 扩展点击区 + 负 margin 抵消布局位移，视觉不变） */
   .modal-header .modal-close { padding: 12px; margin: -12px; }
 }
+
+/* ═══════════ 词条详情共用语义（V3EntryDialog / BaseModal） ═══════════ */
+
+.v2-entry-title {
+  font-size: 1.0625rem;
+  font-weight: 700;
+  letter-spacing: 0.015em;
+  color: var(--color-text-primary);
+}
+
+.v2-dock {
+  flex-shrink: 0;
+  padding: 0.375rem 1rem calc(0.375rem + env(safe-area-inset-bottom, 0px));
+  background: var(--color-modal-bg);
+  border-top: 1px solid var(--white-06);
+}
+
+/* 浅色阅读表面：反转面板底色、墨色透明度梯度与反相 tooltip 气泡 */
+.surface-light {
+  color-scheme: light;
+  --color-modal-bg: #f6f4ef;
+  --color-text-primary: #14161a;
+  --focus-ring: rgba(20, 22, 26, 0.55);
+  --color-accent-soft: #c24e00;
+  --color-accent-bright: #9e3f00;
+  --color-accent-wash: rgba(217, 119, 6, 0.14);
+  --tip-bg: #181a1f;
+  --tip-fg: #f5f6f8;
+  --tip-border: rgba(255, 255, 255, 0.14);
+  --tip-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
+
+  --white-02: rgba(20, 22, 26, 0.02);
+  --white-03: rgba(20, 22, 26, 0.035);
+  --white-04: rgba(20, 22, 26, 0.045);
+  --white-05: rgba(20, 22, 26, 0.055);
+  --white-06: rgba(20, 22, 26, 0.065);
+  --white-07: rgba(20, 22, 26, 0.075);
+  --white-08: rgba(20, 22, 26, 0.09);
+  --white-09: rgba(20, 22, 26, 0.10);
+  --white-10: rgba(20, 22, 26, 0.11);
+  --white-11: rgba(20, 22, 26, 0.12);
+  --white-12: rgba(20, 22, 26, 0.13);
+  --white-012: rgba(20, 22, 26, 0.015);
+  --white-13: rgba(20, 22, 26, 0.14);
+  --white-14: rgba(20, 22, 26, 0.15);
+  --white-15: rgba(20, 22, 26, 0.16);
+  --white-015: rgba(20, 22, 26, 0.02);
+  --white-16: rgba(20, 22, 26, 0.18);
+  --white-18: rgba(20, 22, 26, 0.20);
+  --white-20: rgba(20, 22, 26, 0.22);
+  --white-22: rgba(20, 22, 26, 0.24);
+  --white-25: rgba(20, 22, 26, 0.28);
+  --white-025: rgba(20, 22, 26, 0.03);
+  --white-28: rgba(20, 22, 26, 0.30);
+  --white-30: rgba(20, 22, 26, 0.35);
+  --white-32: rgba(20, 22, 26, 0.36);
+  --white-33: rgba(20, 22, 26, 0.38);
+  --white-35: rgba(20, 22, 26, 0.40);
+  --white-035: rgba(20, 22, 26, 0.04);
+  --white-38: rgba(20, 22, 26, 0.42);
+  --white-40: rgba(20, 22, 26, 0.45);
+  --white-42: rgba(20, 22, 26, 0.48);
+  --white-45: rgba(20, 22, 26, 0.50);
+  --white-48: rgba(20, 22, 26, 0.52);
+  --white-50: rgba(20, 22, 26, 0.55);
+  --white-52: rgba(20, 22, 26, 0.58);
+  --white-55: rgba(20, 22, 26, 0.62);
+  --white-055: rgba(20, 22, 26, 0.06);
+  --white-58: rgba(20, 22, 26, 0.65);
+  --white-60: rgba(20, 22, 26, 0.68);
+  --white-65: rgba(20, 22, 26, 0.72);
+  --white-70: rgba(20, 22, 26, 0.76);
+  --white-72: rgba(20, 22, 26, 0.78);
+  --white-75: rgba(20, 22, 26, 0.80);
+  --white-80: rgba(20, 22, 26, 0.84);
+  --white-82: rgba(20, 22, 26, 0.86);
+  --white-85: rgba(20, 22, 26, 0.88);
+  --white-88: rgba(20, 22, 26, 0.90);
+  --white-90: rgba(20, 22, 26, 0.92);
+  --white-92: rgba(20, 22, 26, 0.94);
+  --white-95: rgba(20, 22, 26, 0.97);
+}
+
+.surface-light .meta-chip--category {
+  color: color-mix(in srgb, var(--cat) 72%, #14161a);
+  border-color: color-mix(in srgb, var(--cat) 52%, #14161a);
+  background: color-mix(in srgb, var(--cat) 12%, transparent);
+}

@@ -3,7 +3,6 @@
 // 未登录显示登录引导（内嵌懒加载 UserModal，父级零接线）。
 // 成功态常驻"已发送"（不自动关，给用户确认感）。
 import { computed, defineAsyncComponent, inject, ref } from 'vue';
-import { useStore } from '@nanostores/vue';
 import BaseModal from './BaseModal.vue';
 import { useI18n } from '../../lib/useI18n';
 import { user as userAtom } from '../../lib/userState';
@@ -25,7 +24,7 @@ const props = defineProps<{ item: FeedbackSource }>();
 const emit = defineEmits(['close']);
 
 const { t } = useI18n();
-const u = useStore(userAtom);
+const u = userAtom;
 const showLogin = ref(false);
 
 // 分类下拉 / 标签多选的数据源（弹窗挂在词条视图树内，inject 必中；缺省空对象降级）

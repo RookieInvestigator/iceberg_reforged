@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import raw from './iceberg.json'
 import meta from './meta.json'
 import idIndex from './id-index.json'
+import handbookExamples from './handbook-examples.json'
 import categoriesRaw from './appendix/categories.csv?raw'
 import handbookRaw from './handbook.md?raw'
 import { parseCSV } from '../lib/csv'
@@ -107,5 +108,35 @@ describe('术语表覆盖（tagMap / categoryColors → handbook.md）', () => {
   it('每个分类都在术语表「划定标准」节里有可见条目', () => {
     const missing = Object.keys(meta.categoryColors).filter((name) => !entries[name])
     expect(missing, `术语表缺分类释义：${missing.join('、')}`).toEqual([])
+  })
+})
+
+describe('handbook-examples.json 与主数据一致', () => {
+  const index = idIndex as Record<string, { t: string; c: string }>
+  const payload = handbookExamples as {
+    counts: Record<string, number>
+    examples: Record<string, Array<{ id: string; title: string }>>
+  }
+  const all = Object.values((raw as { tiers: Record<string, Array<{ id: string; category?: string; tags?: string[] }>> }).tiers).flat()
+
+  it('覆盖全部分类与标签，数量与代表词条均匹配主数据', () => {
+    for (const cat of Object.keys(meta.categoryColors)) {
+      const actualCount = all.filter((it) => it.category === cat).length
+      expect(payload.counts[cat], `分类计数不一致: ${cat}`).toBe(actualCount)
+      const list = payload.examples[cat] || []
+      expect(list.length, `分类示例数量异常: ${cat}`).toBeGreaterThan(0)
+      for (const ex of list) {
+        expect(index[ex.id]?.t, `分类示例 id/标题失效: ${cat} -> ${ex.id}`).toBe(ex.title)
+      }
+    }
+    for (const tag of Object.values(meta.tagMap)) {
+      const actualCount = all.filter((it) => it.tags?.includes(tag)).length
+      expect(payload.counts[tag], `标签计数不一致: ${tag}`).toBe(actualCount)
+      const list = payload.examples[tag] || []
+      expect(list.length, `标签示例数量异常: ${tag}`).toBeGreaterThan(0)
+      for (const ex of list) {
+        expect(index[ex.id]?.t, `标签示例 id/标题失效: ${tag} -> ${ex.id}`).toBe(ex.title)
+      }
+    }
   })
 })

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { useStore } from '@nanostores/vue'
 import BaseModal from '../modals/BaseModal.vue'
+import PWAInstallButton from '../ui/PWAInstallButton.vue'
 import { useI18n } from '../../lib/useI18n'
 import { lang as langAtom } from '../../lib/i18nStore'
 import {
@@ -17,33 +17,50 @@ import {
 const emit = defineEmits<{ close: []; toast: [msg: string] }>()
 const { t } = useI18n()
 
-const fs = useStore(fontSize)
-const fm = useStore(floatMode)
-const flm = useStore(filterMode)
-const dm = useStore(detailMode)
-const sr = useStore(showRandomBtn)
-const srd = useStore(showReadMark)
-const snw = useStore(showNewMark)
-const strl = useStore(showTrail)
-const dbg = useStore(bgMode)
-const lang = useStore(langAtom)
-const srt = useStore(sortMode)
-const sct = useStore(scatterMode)
-const imv = useStore(immersiveMode)
-const v2ds = useStore(v2DetailSurface)
-const qs = useStore(quoteStyle)
-const se = useStore(searchEngine)
-const sm = useStore(searchMode)
-const sfm = useStore(searchFuzzyMode)
-const dens = useStore(v3Density)
-const al = useStore(v3Align)
-const cb = useStore(colorblindMode)
-const favMark = useStore(showFavMark)
-const entryTags = useStore(showEntryTags)
-const progBar = useStore(showScrollProgress)
-const redMotion = useStore(reducedMotion)
-const favN = useStore(favCount)
-const readN = useStore(readCount)
+const fs = fontSize
+const fm = floatMode
+const flm = filterMode
+const dm = detailMode
+const sr = showRandomBtn
+const srd = showReadMark
+const snw = showNewMark
+const strl = showTrail
+const dbg = bgMode
+const lang = langAtom
+const srt = sortMode
+const sct = scatterMode
+const imv = immersiveMode
+const v2ds = v2DetailSurface
+const qs = quoteStyle
+const se = searchEngine
+const sm = searchMode
+const sfm = searchFuzzyMode
+const dens = v3Density
+const al = v3Align
+const cb = colorblindMode
+const favMark = showFavMark
+const entryTags = showEntryTags
+const progBar = showScrollProgress
+const redMotion = reducedMotion
+const favN = favCount
+const readN = readCount
+
+const setFontSize = fontSize.set
+const setV3Density = v3Density.set
+const setV3Align = v3Align.set
+const setSortMode = sortMode.set
+const setDetailMode = detailMode.set
+const setFilterMode = filterMode.set
+const setSearchMode = searchMode.set
+const setSearchFuzzyMode = searchFuzzyMode.set
+const setSearchEngine = searchEngine.set
+const setV2DetailSurface = v2DetailSurface.set
+const setQuoteStyle = quoteStyle.set
+const setColorblindMode = colorblindMode.set
+const setReducedMotion = reducedMotion.set
+const setShowTrail = showTrail.set
+const setLang = langAtom.set
+const setBgMode = bgMode.set
 
 const fsOpts = ['xs', 'sm', 'md', 'lg', 'xl'] as const
 const filterOpts = ['dim', 'hide'] as const
@@ -137,7 +154,7 @@ const interactionToggles = computed(() => [
               type="button"
               class="opt-btn"
               :class="{ 'is-on': fs === o }"
-              @click="fontSize.set(o)"
+              @click="setFontSize(o)"
             >{{ t('font' + o.charAt(0).toUpperCase() + o.slice(1)) }}</button>
           </div>
         </div>
@@ -146,16 +163,16 @@ const interactionToggles = computed(() => [
           <div class="v3-set-sec">
             <div class="v3-set-h">{{ t('wallDensity') }}</div>
             <div class="v3-opt-row">
-              <button type="button" class="opt-btn" :class="{ 'is-on': dens === 'airy' }" @click="v3Density.set('airy')">{{ t('densityAiry') }}</button>
-              <button type="button" class="opt-btn" :class="{ 'is-on': dens === 'compact' }" @click="v3Density.set('compact')">{{ t('densityCompact') }}</button>
+              <button type="button" class="opt-btn" :class="{ 'is-on': dens === 'airy' }" @click="setV3Density('airy')">{{ t('densityAiry') }}</button>
+              <button type="button" class="opt-btn" :class="{ 'is-on': dens === 'compact' }" @click="setV3Density('compact')">{{ t('densityCompact') }}</button>
             </div>
           </div>
 
           <div class="v3-set-sec">
             <div class="v3-set-h">{{ t('wallAlign') }}</div>
             <div class="v3-opt-row">
-              <button type="button" class="opt-btn" :class="{ 'is-on': al === 'center' }" @click="v3Align.set('center')">{{ t('alignCenter') }}</button>
-              <button type="button" class="opt-btn" :class="{ 'is-on': al === 'left' }" @click="v3Align.set('left')">{{ t('alignLeft') }}</button>
+              <button type="button" class="opt-btn" :class="{ 'is-on': al === 'center' }" @click="setV3Align('center')">{{ t('alignCenter') }}</button>
+              <button type="button" class="opt-btn" :class="{ 'is-on': al === 'left' }" @click="setV3Align('left')">{{ t('alignLeft') }}</button>
             </div>
           </div>
         </div>
@@ -169,7 +186,7 @@ const interactionToggles = computed(() => [
               type="button"
               class="opt-btn"
               :class="{ 'is-on': srt === o }"
-              @click="sortMode.set(o)"
+              @click="setSortMode(o)"
             >{{ t('sort' + o.charAt(0).toUpperCase() + o.slice(1).replace(/-./g, (x) => x[1].toUpperCase())) }}</button>
           </div>
         </div>
@@ -197,8 +214,8 @@ const interactionToggles = computed(() => [
           <div class="v3-set-sec">
             <div class="v3-set-h">{{ t('detailMode') }}</div>
             <div class="v3-opt-row">
-              <button type="button" class="opt-btn" :class="{ 'is-on': dm === 'tooltip' }" @click="detailMode.set('tooltip')">{{ t('detailTooltip') }}</button>
-              <button type="button" class="opt-btn" :class="{ 'is-on': dm === 'modal' }" @click="detailMode.set('modal')">{{ t('detailModal') }}</button>
+              <button type="button" class="opt-btn" :class="{ 'is-on': dm === 'tooltip' }" @click="setDetailMode('tooltip')">{{ t('detailTooltip') }}</button>
+              <button type="button" class="opt-btn" :class="{ 'is-on': dm === 'modal' }" @click="setDetailMode('modal')">{{ t('detailModal') }}</button>
             </div>
             <p v-if="isMobile" class="v3-set-hint">{{ t('mobileOnlyHint') }}</p>
           </div>
@@ -212,7 +229,7 @@ const interactionToggles = computed(() => [
                 type="button"
                 class="opt-btn"
                 :class="{ 'is-on': flm === o }"
-                @click="filterMode.set(o)"
+                @click="setFilterMode(o)"
               >{{ o === 'dim' ? t('filterDim') : t('filterHide') }}</button>
             </div>
           </div>
@@ -220,16 +237,16 @@ const interactionToggles = computed(() => [
           <div class="v3-set-sec">
             <div class="v3-set-h">{{ t('searchScopeLabel') }}</div>
             <div class="v3-opt-row">
-              <button type="button" class="opt-btn" :class="{ 'is-on': sm === 'full' }" @click="searchMode.set('full')">{{ t('searchFullText') }}</button>
-              <button type="button" class="opt-btn" :class="{ 'is-on': sm === 'title' }" @click="searchMode.set('title')">{{ t('searchTitleOnly') }}</button>
+              <button type="button" class="opt-btn" :class="{ 'is-on': sm === 'full' }" @click="setSearchMode('full')">{{ t('searchFullText') }}</button>
+              <button type="button" class="opt-btn" :class="{ 'is-on': sm === 'title' }" @click="setSearchMode('title')">{{ t('searchTitleOnly') }}</button>
             </div>
           </div>
 
           <div class="v3-set-sec">
             <div class="v3-set-h">{{ t('searchMatchLabel') }}</div>
             <div class="v3-opt-row">
-              <button type="button" class="opt-btn" :class="{ 'is-on': sfm === 'fuzzy' }" @click="searchFuzzyMode.set('fuzzy')">{{ t('searchFuzzy') }}</button>
-              <button type="button" class="opt-btn" :class="{ 'is-on': sfm === 'exact' }" @click="searchFuzzyMode.set('exact')">{{ t('searchExact') }}</button>
+              <button type="button" class="opt-btn" :class="{ 'is-on': sfm === 'fuzzy' }" @click="setSearchFuzzyMode('fuzzy')">{{ t('searchFuzzy') }}</button>
+              <button type="button" class="opt-btn" :class="{ 'is-on': sfm === 'exact' }" @click="setSearchFuzzyMode('exact')">{{ t('searchExact') }}</button>
             </div>
           </div>
         </div>
@@ -237,9 +254,9 @@ const interactionToggles = computed(() => [
         <div class="v3-set-sec">
           <div class="v3-set-h">{{ t('searchEngine') }}</div>
           <div class="v3-opt-row">
-            <button type="button" class="opt-btn" :class="{ 'is-on': se === 'baidu' }" @click="searchEngine.set('baidu')">百度</button>
-            <button type="button" class="opt-btn" :class="{ 'is-on': se === 'google' }" @click="searchEngine.set('google')">Google</button>
-            <button type="button" class="opt-btn" :class="{ 'is-on': se === 'bing' }" @click="searchEngine.set('bing')">Bing</button>
+            <button type="button" class="opt-btn" :class="{ 'is-on': se === 'baidu' }" @click="setSearchEngine('baidu')">百度</button>
+            <button type="button" class="opt-btn" :class="{ 'is-on': se === 'google' }" @click="setSearchEngine('google')">Google</button>
+            <button type="button" class="opt-btn" :class="{ 'is-on': se === 'bing' }" @click="setSearchEngine('bing')">Bing</button>
           </div>
         </div>
 
@@ -266,8 +283,8 @@ const interactionToggles = computed(() => [
           <div class="v3-set-sec">
             <div class="v3-set-h">{{ t('v2DetailSurface') }}</div>
             <div class="v3-opt-row">
-              <button type="button" class="opt-btn" :class="{ 'is-on': v2ds === 'dark' }" @click="v2DetailSurface.set('dark')">{{ t('v2SurfaceDark') }}</button>
-              <button type="button" class="opt-btn" :class="{ 'is-on': v2ds === 'light' }" @click="v2DetailSurface.set('light')">{{ t('v2SurfaceLight') }}</button>
+              <button type="button" class="opt-btn" :class="{ 'is-on': v2ds === 'dark' }" @click="setV2DetailSurface('dark')">{{ t('v2SurfaceDark') }}</button>
+              <button type="button" class="opt-btn" :class="{ 'is-on': v2ds === 'light' }" @click="setV2DetailSurface('light')">{{ t('v2SurfaceLight') }}</button>
             </div>
             <p class="v3-set-hint">{{ t('detailSurfaceHint') }}</p>
           </div>
@@ -275,8 +292,8 @@ const interactionToggles = computed(() => [
           <div class="v3-set-sec">
             <div class="v3-set-h">{{ t('quoteStyle') }}</div>
             <div class="v3-opt-row">
-              <button type="button" class="opt-btn" :class="{ 'is-on': qs === 'corner' }" @click="quoteStyle.set('corner')">{{ t('quoteCorner') }}</button>
-              <button type="button" class="opt-btn" :class="{ 'is-on': qs === 'curly' }" @click="quoteStyle.set('curly')">{{ t('quoteCurly') }}</button>
+              <button type="button" class="opt-btn" :class="{ 'is-on': qs === 'corner' }" @click="setQuoteStyle('corner')">{{ t('quoteCorner') }}</button>
+              <button type="button" class="opt-btn" :class="{ 'is-on': qs === 'curly' }" @click="setQuoteStyle('curly')">{{ t('quoteCurly') }}</button>
             </div>
           </div>
         </div>
@@ -287,7 +304,7 @@ const interactionToggles = computed(() => [
             class="opt-toggle"
             :class="{ 'is-on': cb }"
             :aria-pressed="cb"
-            @click="colorblindMode.set(!cb)"
+            @click="setColorblindMode(!cb)"
           >
             <span>{{ t('colorblindMode') }}</span>
             <span class="opt-toggle-mark">{{ cb ? '●' : '○' }}</span>
@@ -301,7 +318,7 @@ const interactionToggles = computed(() => [
             class="opt-toggle"
             :class="{ 'is-on': redMotion }"
             :aria-pressed="redMotion"
-            @click="reducedMotion.set(!redMotion)"
+            @click="setReducedMotion(!redMotion)"
           >
             <span>{{ t('reducedMotion') }}</span>
             <span class="opt-toggle-mark">{{ redMotion ? '●' : '○' }}</span>
@@ -311,7 +328,7 @@ const interactionToggles = computed(() => [
             class="opt-toggle"
             :class="{ 'is-on': strl }"
             :aria-pressed="strl"
-            @click="showTrail.set(!strl)"
+            @click="setShowTrail(!strl)"
           >
             <span>{{ t('showTrail') }}</span>
             <span class="opt-toggle-mark">{{ strl ? '●' : '○' }}</span>
@@ -327,18 +344,18 @@ const interactionToggles = computed(() => [
           <div class="v3-set-sec">
             <div class="v3-set-h">{{ t('lang') }}</div>
             <div class="v3-opt-row">
-              <button type="button" class="opt-btn" :class="{ 'is-on': lang === 'zh' }" @click="langAtom.set('zh')">中文</button>
-              <button type="button" class="opt-btn" :class="{ 'is-on': lang === 'en' }" @click="langAtom.set('en')">EN</button>
-              <button type="button" class="opt-btn" :class="{ 'is-on': lang === 'ja' }" @click="langAtom.set('ja')">日本語</button>
+              <button type="button" class="opt-btn" :class="{ 'is-on': lang === 'zh' }" @click="setLang('zh')">中文</button>
+              <button type="button" class="opt-btn" :class="{ 'is-on': lang === 'en' }" @click="setLang('en')">EN</button>
+              <button type="button" class="opt-btn" :class="{ 'is-on': lang === 'ja' }" @click="setLang('ja')">日本語</button>
             </div>
           </div>
 
           <div class="v3-set-sec">
             <div class="v3-set-h">{{ t('bgMode') }}</div>
             <div class="v3-opt-row">
-              <button type="button" class="opt-btn" :class="{ 'is-on': dbg === 'black' }" @click="bgMode.set('black')">{{ t('bgBlack') }}</button>
-              <button type="button" class="opt-btn" :class="{ 'is-on': dbg === 'static' }" @click="bgMode.set('static')">{{ t('bgStatic') }}</button>
-              <button type="button" class="opt-btn" :class="{ 'is-on': dbg === 'liquid' }" @click="bgMode.set('liquid')">{{ t('bgLiquid') }}</button>
+              <button type="button" class="opt-btn" :class="{ 'is-on': dbg === 'black' }" @click="setBgMode('black')">{{ t('bgBlack') }}</button>
+              <button type="button" class="opt-btn" :class="{ 'is-on': dbg === 'static' }" @click="setBgMode('static')">{{ t('bgStatic') }}</button>
+              <button type="button" class="opt-btn" :class="{ 'is-on': dbg === 'liquid' }" @click="setBgMode('liquid')">{{ t('bgLiquid') }}</button>
             </div>
           </div>
         </div>
@@ -361,6 +378,7 @@ const interactionToggles = computed(() => [
           <textarea v-model="importText" :placeholder="t('pasteJsonHint')" class="w-full h-16 text-xs max-sm:text-base rounded-md p-2 bg-white-05 border border-white-10 text-white-70 resize-none"></textarea>
           <button type="button" @click="doImport" class="mt-1.5 w-full py-2 rounded-md text-xs font-medium bg-white-10 text-white hover:bg-white-20 transition-colors cursor-pointer border-none">{{ t('confirmImport') }}</button>
         </div>
+        <PWAInstallButton variant="block" />
       </section>
     </div>
 

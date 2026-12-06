@@ -14,6 +14,8 @@ export interface IcebergItem {
   related: string[];
   categoryColor: string;
   emojis: string[];
+  hasDesc?: boolean;
+  hasLink?: boolean;
 }
 
 export interface IcebergData {

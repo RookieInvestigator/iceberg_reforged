@@ -37,6 +37,7 @@ export interface V3SearchState {
   fuzzy: Readonly<Ref<boolean>>
   exactCount: Readonly<Ref<number>>
   hitsQuery: Readonly<Ref<string>>
+  snippetFor?: (id: string, rawQuery: string) => string
 }
 
 export interface V3FilterResult {
@@ -56,6 +57,9 @@ export interface V3SuggestRow {
 
 export interface V3Context {
   dataset: ShallowRef<V3Dataset>
+  loading?: Readonly<Ref<boolean>>
+  loadError?: Readonly<Ref<boolean>>
+  retryLoad?: () => Promise<void> | Promise<boolean>
   buildDate: Readonly<Ref<string>>
   filter: Readonly<Ref<V3FilterResult>>
   isFiltered: Readonly<Ref<boolean>>
@@ -71,6 +75,9 @@ export interface V3Context {
   openSettings: () => void
   openShortcuts: () => void
   openOnThisDay: () => void
+  prefetchTier?: (tierIndex: number) => void
+  ensureItemHydrated?: (rawId: string) => Promise<void>
+  isItemHydrating?: (rawId: string) => boolean
   toast: (msg: string) => void
 }
 

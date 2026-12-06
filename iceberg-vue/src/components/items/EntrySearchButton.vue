@@ -2,7 +2,6 @@
 // EntrySearchButton：词条弹窗标题右侧的外搜按钮（桌面卡 / 抽屉标题行共用）。
 // 引擎走 settingsStore.searchEngine，URL 拼装收敛在 lib/searchEngine。
 import { computed } from 'vue';
-import { useStore } from '@nanostores/vue';
 import { Search } from '@lucide/vue';
 import { useI18n } from '../../lib/useI18n';
 import { searchEngine } from '../../lib/settingsStore';
@@ -16,7 +15,7 @@ const props = defineProps<{
 }>();
 
 const { t } = useI18n();
-const engine = useStore(searchEngine);
+const engine = searchEngine;
 const href = computed(() => buildSearchUrl(normalizeSearchEngine(engine.value), props.title));
 </script>
 

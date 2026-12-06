@@ -1,6 +1,8 @@
-import type { InjectionKey, ShallowRef } from 'vue'
+import type { InjectionKey, Ref, ShallowRef } from 'vue'
 import type { IcebergItem } from './data'
 import type { CategoryRecord, ContributorRecord, EntityRecord, ExtraRecord, ReadingRecord } from './iceberg/appendix'
+import type { TrailNode } from './iceberg/useTrail'
+import type { EntryIA } from './useEntryInteractions'
 
 /**
  * 主冰山图（IndexNextView）全量下发数据的注入键（codeq 第二波：11 个字符串 key 全部类型化，
@@ -53,3 +55,6 @@ export const ENTITIES_MAP_KEY: InjectionKey<Map<string, EntityRecord>> = Symbol(
 
 export const OPEN_ON_THIS_DAY_KEY: InjectionKey<() => void> = Symbol('openOnThisDay')
 export const ID_ALIASES_KEY: InjectionKey<Map<string, string>> = Symbol('idAliases')
+export const ENTRY_IA_KEY: InjectionKey<EntryIA> = Symbol('entryIa')
+export const TRAIL_KEY: InjectionKey<{ trail: Ref<TrailNode[]> }> = Symbol('trail')
+export const ENSURE_ALL_SHARDS_KEY: InjectionKey<() => Promise<void>> = Symbol('ensureAllShards')

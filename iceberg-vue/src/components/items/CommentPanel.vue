@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { ref, watch, onMounted } from 'vue'
 import { MessageCircle, Heart } from '@lucide/vue'
-import { useStore } from '@nanostores/vue'
 import { user } from '../../lib/authStore'
 import { fetchComments, postComment, deleteComment, toggleInteraction, fetchInteractionCount } from '../../lib/supabaseData'
 import type { CommentRow } from '../../lib/supabaseData'
@@ -11,7 +10,7 @@ import { useI18n } from '../../lib/useI18n'
 // opened 由宿主受控（动作条评论按钮唯一开关）：未展开时宿主不渲染本组件区域
 const props = defineProps<{ itemId: string; opened?: boolean }>()
 const { t, lang } = useI18n()
-const u = useStore(user)
+const u = user
 
 const PAGE_SIZE = 50
 const comments = ref<CommentRow[]>([])

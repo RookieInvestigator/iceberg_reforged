@@ -45,13 +45,6 @@ export function resolveRouteSeo(path: string, params?: Record<string, unknown>):
       canonicalPath: '/',
     }
   }
-  if (normPath === '/legacy') {
-    return {
-      title: `${SITE_NAME}（经典版）`,
-      description: `中文兔子洞冰山图经典浏览界面，收录 ${TOTAL_ENTRIES} 条中文怪谈、都市传说、未解之谜与亚文化冷知识词条。`,
-      canonicalPath: '/legacy/',
-    }
-  }
   if (normPath === '/home') {
     return {
       title: `首页 · ${SITE_NAME}`,
@@ -131,7 +124,6 @@ export function resolveRouteSeo(path: string, params?: Record<string, unknown>):
     || normPath === '/appendix-tables'
     || normPath === '/dev-data'
     || normPath === '/feedback-review'
-    || normPath === '/dive'
   ) {
     return {
       title: `内部工具 · ${SITE_NAME}`,

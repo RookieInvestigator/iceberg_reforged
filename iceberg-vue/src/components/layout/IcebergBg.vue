@@ -6,11 +6,10 @@
  * 'liquid'：挂 LiquidBg（WebGL 液态渐变 + 滚动沉海）。
  * bgMode 来自 settingsStore 的 storedAtom（legacy 'dynamic' 由设置面板归一为 static）。
  */
-import { useStore } from '@nanostores/vue'
 import { bgMode } from '../../lib/settingsStore'
 import LiquidBg from './LiquidBg.vue'
 
-const mode = useStore(bgMode)
+const mode = bgMode
 </script>
 
 <template>

@@ -6,7 +6,6 @@
  * 但每组内部仍然「一行一个参数」，不加边框、不加底色，跟正文一样安静。
  * 所有改动即时生效并持久化。
  */
-import { useStore } from '@nanostores/vue'
 import { FONT_LABELS } from './layout'
 import { typographyPrefs, updatePrefs, resetPrefs } from './prefs'
 import type { FontFamily, TypographyPrefs } from './types'
@@ -14,9 +13,7 @@ import type { FontFamily, TypographyPrefs } from './types'
 const props = defineProps<{ open: boolean }>()
 const emit = defineEmits<{ close: [] }>()
 
-// **必须用 useStore**：nanostores 用自己的订阅系统，Vue 追踪不到 `.value`，
-// 直接读会让「点了没反应」（选中态不反黑、滑杆不动）。
-const p = useStore(typographyPrefs)
+const p = typographyPrefs
 
 const FONTS = Object.keys(FONT_LABELS) as FontFamily[]
 const FONT_PREVIEW: Record<FontFamily, string> = {

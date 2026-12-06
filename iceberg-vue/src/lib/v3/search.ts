@@ -1,9 +1,10 @@
 import { computed, onScopeDispose, ref, watch } from 'vue'
-import { useStore } from '@nanostores/vue'
+import { loadSearchCorpus } from '../dataLoader'
+import type { QuoteStyle } from '../data'
 import { normalizeSearchText, searchTerms } from '../iceberg/searchIndex'
 import { toPlainText } from '../richText'
 import { reportError } from '../report'
-import { searchFuzzyMode, searchMode, searchQuery } from './store'
+import { quoteStyle, searchFuzzyMode, searchMode, searchQuery } from './store'
 import type { V3Item, V3SearchState } from './keys'
 
 const SNIPPET_BEFORE = 10
@@ -45,13 +46,16 @@ export function bodySnippet(item: Pick<V3Item, 'title' | 'desc'>, rawQuery: stri
   return ''
 }
 
+type SearchPayloadItem = { id: string; title: string; desc: string; category: string; tags: string[] }
+
 /**
- * 作用域化的 Worker 搜索控制器：无模块级全局变量泄漏，切换 quoteStyle 时自动重索引并重搜。
+ * 作用域化的 Worker 搜索控制器：按需懒加载 search-corpus.json 全文语料库，
+ * 未下载全部分片即可完成全站全文搜索与摘要提取；切换 quoteStyle 时自动重索引。
  */
 export function useV3Search(items: () => readonly V3Item[]): V3SearchState {
-  const query = useStore(searchQuery)
-  const scope = useStore(searchMode)
-  const fuzzyMode = useStore(searchFuzzyMode)
+  const query = searchQuery
+  const scope = searchMode
+  const fuzzyMode = searchFuzzyMode
 
   const hits = ref<string[] | null>(null)
   const fuzzy = ref(false)
@@ -59,8 +63,11 @@ export function useV3Search(items: () => readonly V3Item[]): V3SearchState {
   const hitsQuery = ref('')
 
   let worker: Worker | null = null
-  let indexedSource: readonly V3Item[] | null = null
-  let initPayload: Array<{ id: string; title: string; desc: string; category: string; tags: string[] }> | null = null
+  let corpusList: SearchPayloadItem[] | null = null
+  let corpusById = new Map<string, SearchPayloadItem>()
+  let corpusStyle: QuoteStyle | null = null
+  let corpusLoading: Promise<void> | null = null
+  let disposed = false
   let seq = 0
   let sentQuery = ''
   let debounce = 0
@@ -89,31 +96,56 @@ export function useV3Search(items: () => readonly V3Item[]): V3SearchState {
       settle(null, false, 0, sentQuery)
     }
     worker = w
-    if (initPayload) w.postMessage({ type: 'init', items: initPayload })
+    if (corpusList) w.postMessage({ type: 'init', items: corpusList })
     return w
   }
 
-  function syncIndex(force = false) {
-    const list = items()
-    if (!force && indexedSource === list && initPayload) return
-    indexedSource = list
-    initPayload = list.map((it) => ({
-      id: it.id,
-      title: it.title,
-      desc: it.desc || '',
-      category: it.category,
-      tags: it.tags || [],
-    }))
-    if (worker) worker.postMessage({ type: 'init', items: initPayload })
+  function applyPayload(list: SearchPayloadItem[], style: QuoteStyle) {
+    corpusList = list
+    corpusStyle = style
+    corpusById = new Map(list.map((it) => [it.id, it]))
+    if (worker) worker.postMessage({ type: 'init', items: list })
   }
 
-  function dispatchSearch(q: string) {
+  async function ensureCorpus(): Promise<void> {
+    const style = (quoteStyle.value as QuoteStyle) || 'corner'
+    if (corpusList && corpusStyle === style) return
+    if (corpusLoading && corpusStyle === style) {
+      await corpusLoading
+      return
+    }
+    corpusStyle = style
+    const p = loadSearchCorpus(style)
+      .then((rows) => {
+        if (disposed || (quoteStyle.value as QuoteStyle) !== style) return
+        applyPayload(rows, style)
+      })
+      .catch(() => {
+        if (disposed || corpusList) return
+        const fallback = items().map((it) => ({
+          id: it.id,
+          title: it.title,
+          desc: it.desc || '',
+          category: it.category,
+          tags: it.tags || [],
+        }))
+        applyPayload(fallback, style)
+      })
+      .finally(() => {
+        if (corpusLoading === p) corpusLoading = null
+      })
+    corpusLoading = p
+    await p
+  }
+
+  async function dispatchSearch(q: string) {
     sentQuery = q
     if (!q.trim()) {
       settle(null, false, 0, '')
       return
     }
-    syncIndex()
+    await ensureCorpus()
+    if (disposed || query.value !== q) return
     ensureWorker().postMessage({
       type: 'search',
       query: q,
@@ -130,25 +162,27 @@ export function useV3Search(items: () => readonly V3Item[]): V3SearchState {
       settle(null, false, 0, '')
       return
     }
-    debounce = window.setTimeout(() => dispatchSearch(q), 120)
+    debounce = window.setTimeout(() => { void dispatchSearch(q) }, 120)
   })
 
-  // 引号风格切换会产出新 items 数组引用：同步更新 Worker 索引，如有激活搜索则重跑
-  watch(items, () => {
-    indexedSource = null
-    initPayload = null
+  watch(quoteStyle, () => {
+    corpusList = null
+    corpusById.clear()
     if (worker || query.value.trim()) {
-      syncIndex(true)
-      if (query.value.trim()) dispatchSearch(query.value)
+      void ensureCorpus().then(() => {
+        if (!disposed && query.value.trim()) void dispatchSearch(query.value)
+      })
     }
   })
 
   onScopeDispose(() => {
+    disposed = true
     window.clearTimeout(debounce)
     worker?.terminate()
     worker = null
-    initPayload = null
-    indexedSource = null
+    corpusList = null
+    corpusById.clear()
+    corpusLoading = null
   })
 
   const resultSet = computed<Set<string> | null>(() => {
@@ -156,11 +190,18 @@ export function useV3Search(items: () => readonly V3Item[]): V3SearchState {
     return h ? new Set(h) : null
   })
 
+  function snippetFor(id: string, rawQuery: string): string {
+    const it = corpusById.get(id)
+    if (it) return bodySnippet(it, rawQuery)
+    return ''
+  }
+
   return {
     hits,
     resultSet,
     fuzzy,
     exactCount,
     hitsQuery,
+    snippetFor,
   }
 }

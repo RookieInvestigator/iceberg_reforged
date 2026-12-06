@@ -45,6 +45,48 @@ export function parseDateParam(param: unknown, referenceYear = new Date().getFul
   return candidate
 }
 
+/**
+ * 返回公历某月的最大天数（2 月返回 29，便于随时定位闰日 02-29）。
+ */
+export function getDaysInCalendarMonth(monthOneBased: number): number {
+  if (monthOneBased === 2) return 29
+  if ([4, 6, 9, 11].includes(monthOneBased)) return 30
+  return 31
+}
+
+/**
+ * 解析用户输入的任意具体日期格式并归一化为 `MM-DD`：
+ * 支持 `07-27` / `7-27` / `7/27` / `7.27` / `7月27日` / `7月27号` / `7月27` / `0727` / `2024-07-27` / `2024年7月27日`。
+ * 非法日期（如 `02-30`、`13-01`）返回 null。
+ */
+export function parseDateJumpInput(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null
+  const s = raw.trim()
+  if (!s) return null
+
+  let month: number | null = null
+  let day: number | null = null
+
+  const ymd = /^(?:\d{3,4}[-/.年]\s*)(\d{1,2})[-/.月]\s*(\d{1,2})[日号]?$/.exec(s)
+  const md = /^(\d{1,2})(?:[-/.]|月)\s*(\d{1,2})[日号]?$/.exec(s)
+  const compact = /^(\d{2})(\d{2})$/.exec(s)
+
+  if (ymd) {
+    month = Number(ymd[1])
+    day = Number(ymd[2])
+  } else if (md) {
+    month = Number(md[1])
+    day = Number(md[2])
+  } else if (compact) {
+    month = Number(compact[1])
+    day = Number(compact[2])
+  }
+
+  if (month === null || day === null) return null
+  const mmdd = `${pad2(month)}-${pad2(day)}`
+  return parseDateParam(mmdd, 2024) ? mmdd : null
+}
+
 function parseYearNumber(year: string): number | null {
   const s = (year || '').trim()
   if (!s || s === 'Unknown') return null
@@ -227,4 +269,129 @@ export function formatMMDDLabel(mmdd: string, lang: OnThisDayLang): string {
     return new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' }).format(d)
   }
   return `${d.getMonth() + 1}月${d.getDate()}日`
+}
+
+/**
+ * 格式化完整年月日（供词条标记 tooltip 使用）：
+ * - zh: `1994年12月1日` / `公元前44年3月15日`
+ * - ja: `1994年12月1日` / `紀元前44年3月15日`
+ * - en: `Dec 1, 1994` / `Mar 15, 44 BCE`
+ * 无年份时回退为 `formatMMDDLabel`。
+ */
+export function formatEventFullDate(mmdd: string, year: string, lang: OnThisDayLang): string {
+  const dateLabel = formatMMDDLabel(mmdd, lang)
+  const yearNum = parseYearNumber(year)
+  if (yearNum === null) return dateLabel
+  if (yearNum < 0) {
+    const abs = Math.abs(yearNum)
+    if (lang === 'en') return `${dateLabel}, ${abs} BCE`
+    if (lang === 'ja') return `紀元前${abs}年${dateLabel}`
+    return `公元前${abs}年${dateLabel}`
+  }
+  if (lang === 'en') return `${dateLabel}, ${yearNum}`
+  return `${yearNum}年${dateLabel}`
+}
+
+export interface EventAnniversary {
+  years: number
+  isExactToday: boolean
+}
+
+/**
+ * 计算历史事件距参考年份的整十年纪念：
+ * - 公元前年份（如 -44）无公元 0 年，故 span = refYear - year - 1；
+ * - 仅在满整十年（years >= 10 && years % 10 === 0）时返回提示，其余年份返回 null。
+ */
+export function getEventAnniversary(
+  eventDate: string,
+  eventYear: string,
+  referenceDate: Date = new Date(),
+): EventAnniversary | null {
+  const yearNum = parseYearNumber(eventYear)
+  if (yearNum === null) return null
+  const refYear = referenceDate.getFullYear()
+  const years = yearNum < 0 ? refYear - yearNum - 1 : refYear - yearNum
+  if (years < 10 || years % 10 !== 0) return null
+  const isExactToday = eventDate === toMMDD(referenceDate)
+  return { years, isExactToday }
+}
+
+function formatOrdinalEn(n: number): string {
+  const mod100 = n % 100
+  if (mod100 >= 11 && mod100 <= 13) return `${n}th`
+  switch (n % 10) {
+    case 1: return `${n}st`
+    case 2: return `${n}nd`
+    case 3: return `${n}rd`
+    default: return `${n}th`
+  }
+}
+
+/**
+ * 格式化整十年周年纪念提示文案：
+ * - 当天吻合（MM-DD === 今日）：返回「今日 30 周年 / 30th anniv. today / 今日で30周年」
+ * - 同年其他日期的整十年：返回「30 周年 / 30th anniv. / 30周年」
+ */
+export function formatAnniversaryLabel(
+  anniv: EventAnniversary | null,
+  lang: OnThisDayLang,
+): string {
+  if (!anniv) return ''
+  const { years, isExactToday } = anniv
+  if (isExactToday) {
+    if (lang === 'en') return `${formatOrdinalEn(years)} anniv. today`
+    if (lang === 'ja') return `今日で${years}周年`
+    return `今日 ${years} 周年`
+  }
+  if (lang === 'en') return `${formatOrdinalEn(years)} anniv.`
+  if (lang === 'ja') return `${years}周年`
+  return `${years} 周年`
+}
+
+/**
+ * 构建词条 ID → 历史上的今天事件列表索引（按年份倒序）。
+ */
+export function buildOnThisDayItemMap(events: OnThisDayEvent[]): Map<string, OnThisDayEvent[]> {
+  const map = new Map<string, OnThisDayEvent[]>()
+  for (const ev of events) {
+    const id = (ev.item || '').trim()
+    if (!id) continue
+    const list = map.get(id)
+    if (list) list.push(ev)
+    else map.set(id, [ev])
+  }
+  for (const [id, list] of map.entries()) {
+    map.set(id, sortEventsByYearDesc(list))
+  }
+  return map
+}
+
+let cachedCsvRaw = ''
+let cachedItemMap: Map<string, OnThisDayEvent[]> | null = null
+
+/**
+ * 缓存式按 CSV 原始文本构造 item_id → 事件列表（与 EntryMarks 轻量共用）。
+ */
+export function getOnThisDayByItemMap(
+  csvRaw: string,
+  parseCsvFn: (raw: string) => Record<string, string>[],
+): Map<string, OnThisDayEvent[]> {
+  if (!cachedItemMap || cachedCsvRaw !== csvRaw) {
+    cachedCsvRaw = csvRaw
+    cachedItemMap = buildOnThisDayItemMap(normalizeOnThisDayEvents(parseCsvFn(csvRaw)))
+  }
+  return cachedItemMap
+}
+
+/**
+ * 为某词条挑选主展示的历史上的今天事件：若当天恰好命中其中一条则优先返回当天那条。
+ */
+export function pickPrimaryItemEvent(
+  events: OnThisDayEvent[] | undefined,
+  todayMMDD: string,
+): { event: OnThisDayEvent; isToday: boolean } | null {
+  if (!events || events.length === 0) return null
+  const todayHit = events.find((e) => e.date === todayMMDD)
+  if (todayHit) return { event: todayHit, isToday: true }
+  return { event: events[0], isToday: false }
 }

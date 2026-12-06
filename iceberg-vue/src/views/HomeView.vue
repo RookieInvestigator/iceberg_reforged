@@ -2,7 +2,6 @@
 import { computed, defineAsyncComponent, onActivated, onDeactivated, onMounted, onUnmounted, ref } from 'vue'
 import { User } from '@lucide/vue'
 import { useRouter } from 'vue-router'
-import { useStore } from '@nanostores/vue'
 import { lang } from '../lib/i18nStore'
 import { user as userAtom, isSupabaseReady } from '../lib/userState'
 import { useI18n } from '../lib/useI18n'
@@ -19,20 +18,21 @@ import IcebergParticles from '../components/home/IcebergParticles.vue'
 import AboutModal from '../components/modals/AboutModal.vue'
 import CopyrightModal from '../components/modals/CopyrightModal.vue'
 import LinksModal from '../components/modals/LinksModal.vue'
+import PWAInstallButton from '../components/ui/PWAInstallButton.vue'
 import { prefersReducedMotion } from '../lib/motion'
 
 const UserModal = defineAsyncComponent(() => import('../components/modals/UserModal.vue'))
 
 const router = useRouter()
 const { t } = useI18n()
-const currentLang = useStore(lang)
+const currentLang = lang
 
 const isDev = import.meta.env.DEV
 const showAbout = ref(false)
 const showCopyright = ref(false)
 const showLinks = ref(false)
 const showUser = ref(false)
-const u = useStore(userAtom)
+const u = userAtom
 const supReady = isSupabaseReady()
 
 // 移动端检测：≤ 859px 跳过粒子冰山（竖屏构图不适用 + 省性能），液态背景独自承担氛围
@@ -150,6 +150,8 @@ onUnmounted(() => {
           :class="{ 'is-active': currentLang === l.code }"
           @click="setLang(l.code)">{{ l.label }}</button>
       </div>
+
+      <PWAInstallButton class="ds-user" />
     </div>
 
     <!-- Hero：全屏粒子冰山（包围盒=整个屏幕，放大出屏，屏幕边缘切割）+ 内容层 -->

@@ -7,7 +7,6 @@
 @import "./index.css";
 @import "./bg.css";
 @import "./modal.css";
-@import "./v2.css";
 @import "./clreq.css";
 
 /* 全局键盘焦点环（:focus-visible 统一出口；局部样式仍可覆盖颜色/偏移） */

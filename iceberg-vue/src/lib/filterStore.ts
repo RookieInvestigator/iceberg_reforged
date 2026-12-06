@@ -1,5 +1,5 @@
-// Nano Stores — 跨 Vue island 共享筛选状态
-import { atom } from 'nanostores';
+// 基于 Vue 响应式原子状态共享筛选状态
+import { atom } from './reactiveAtom';
 
 export const activeCategories = atom<string[]>([]);
 export const activeTags = atom<string[]>([]);

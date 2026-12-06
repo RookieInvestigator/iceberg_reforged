@@ -1,4 +1,4 @@
-import { atom } from 'nanostores'
+import { atom } from './reactiveAtom'
 
 export interface UserProfile {
   id: string

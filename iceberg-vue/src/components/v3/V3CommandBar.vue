@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed, inject, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useEventListener, useMediaQuery } from '@vueuse/core'
-import { useStore } from '@nanostores/vue'
 import { Search } from '@lucide/vue'
 import { useI18n } from '../../lib/useI18n'
 import { isInNavHotZone, navShouldShowOnPointer, navShouldShowOnScroll } from '../../lib/navVisibility'
@@ -26,19 +25,24 @@ const ctx = _ctx
 const { t } = useI18n()
 
 const ds = computed(() => ctx.dataset.value)
-const query = useStore(searchQuery)
-const cats = useStore(activeCategories)
-const tags = useStore(activeTags)
-const hideCats = useStore(hiddenCategories)
-const hideTags = useStore(hiddenTags)
-const special = useStore(specialFilter)
-const favOnly = useStore(favFilter)
-const fuzzy = useStore(searchFuzzyMode)
-const scope = useStore(searchMode)
-const scatter = useStore(scatterMode)
-const cb = useStore(colorblindMode)
-const showProg = useStore(showScrollProgress)
-const hasActive = useStore(hasActiveFilterAtom)
+const query = searchQuery
+const cats = activeCategories
+const tags = activeTags
+const hideCats = hiddenCategories
+const hideTags = hiddenTags
+const special = specialFilter
+const favOnly = favFilter
+const fuzzy = searchFuzzyMode
+const scope = searchMode
+const scatter = scatterMode
+const cb = colorblindMode
+const showProg = showScrollProgress
+const hasActive = hasActiveFilterAtom
+const setSearchQuery = searchQuery.set
+const setSpecialFilter = specialFilter.set
+const setFavFilter = favFilter.set
+const setSearchFuzzyMode = searchFuzzyMode.set
+const setSearchMode = searchMode.set
 const catShapes = computed(() => buildCategoryShapeMap(ds.value.categoryColors))
 
 const sentinelRef = ref<HTMLElement | null>(null)
@@ -125,7 +129,7 @@ const rows = computed<V3SuggestRow[]>(() => {
       id: it.id,
       title: it.title,
       category: it.category,
-      snippet: bodySnippet(it, query.value),
+      snippet: ctx.search.snippetFor?.(it.id, query.value) || bodySnippet(it, query.value),
     })
     if (out.length >= 6) break
   }
@@ -463,13 +467,13 @@ defineExpose({ togglePanel, focusSearch, closeDropdowns, panelOpen })
           type="button"
           class="v3-nav-tool v3-nav-tool-dim v3-nav-hide-sm"
           :aria-pressed="scope === 'full'"
-          @click="searchMode.set(scope === 'full' ? 'title' : 'full')"
+          @click="setSearchMode(scope === 'full' ? 'title' : 'full')"
         >{{ scope === 'full' ? t('searchFullText') : t('searchTitleOnly') }}</button>
         <button
           type="button"
           class="v3-nav-tool v3-nav-tool-dim v3-nav-hide-sm"
           :aria-pressed="fuzzy === 'fuzzy'"
-          @click="searchFuzzyMode.set(fuzzy === 'fuzzy' ? 'exact' : 'fuzzy')"
+          @click="setSearchFuzzyMode(fuzzy === 'fuzzy' ? 'exact' : 'fuzzy')"
         >{{ fuzzy === 'fuzzy' ? t('searchFuzzy') : t('searchExact') }}</button>
         <span class="v3-nav-sep v3-nav-hide-sm" aria-hidden="true" />
         <button
@@ -490,7 +494,7 @@ defineExpose({ togglePanel, focusSearch, closeDropdowns, panelOpen })
 
     <transition name="v3-expand">
       <div v-if="hasActive && !panelOpen && !suggestOpen" class="v3-bar-active">
-        <button v-if="query" type="button" class="v3-chip" @click="searchQuery.set('')">
+        <button v-if="query" type="button" class="v3-chip" @click="setSearchQuery('')">
           <span class="truncate max-w-[120px]">{{ query }}</span>
           <span class="v3-chip-x" aria-hidden="true">×</span>
         </button>
@@ -509,10 +513,10 @@ defineExpose({ togglePanel, focusSearch, closeDropdowns, panelOpen })
           <span class="opacity-50">{{ tag }}</span><span>{{ ds.tagMap[tag] || tag }}</span>
           <span class="v3-chip-x" aria-hidden="true">×</span>
         </button>
-        <button v-if="specialLabel" type="button" class="v3-chip" @click="specialFilter.set('all')">
+        <button v-if="specialLabel" type="button" class="v3-chip" @click="setSpecialFilter('all')">
           <span>{{ specialLabel }}</span><span class="v3-chip-x" aria-hidden="true">×</span>
         </button>
-        <button v-if="favOnly" type="button" class="v3-chip" @click="favFilter.set(false)">
+        <button v-if="favOnly" type="button" class="v3-chip" @click="setFavFilter(false)">
           <span>★ {{ t('favorite') }}</span><span class="v3-chip-x" aria-hidden="true">×</span>
         </button>
         <span v-if="(query || cats.length || tags.length || specialLabel || favOnly) && (hideCats.length || hideTags.length)" class="v3-chip-sep" aria-hidden="true" />

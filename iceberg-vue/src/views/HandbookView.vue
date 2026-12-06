@@ -1,35 +1,52 @@
 <script setup lang="ts">
-// 术语表 — 页首标签切换 + A-Z 快速跳转，词条采用百科式排版（不装卡片）
+// 术语表 — 页首标签切换 + 分类/标签分离 + 关键词搜索 + A-Z 快速跳转 + 术语互链 + 代表词条示例
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ArrowLeft, Eye } from '@lucide/vue'
+import { ArrowLeft, ArrowUpRight, Search, X } from '@lucide/vue'
 import type { IcebergMeta } from '../lib/data'
 import { formatUnixDate } from '../lib/data'
 import { activeCategories, activeTags, searchQuery } from '../lib/filterStore'
-import { HANDBOOK_TABS, parseSections } from '../lib/handbook'
+import { HANDBOOK_TABS, linkifyHandbookTerms, parseSections, stripMdEm, type HandbookTab, type HandbookTermTarget } from '../lib/handbook'
 import RichText from '../components/ui/RichText.vue'
-// 术语表只用到分类色 / 标签表 / 生成时间 / 词条总数 —— 走轻量 meta.json（~3.5KB），
-// 不导入 iceberg.json（否则会拉下 ~800KB 的词条数据 chunk，而这些内容本页面一条都不显示）
+// 术语表只用到分类色 / 标签表 / 生成时间 / 词条总数 —— 走轻量 meta.json（~3.5KB）与精简示例表（~16KB），
+// 不导入 iceberg.json（否则会拉下 ~1MB 的全量词条数据 chunk）
 import meta from '../data/meta.json'
+import handbookExamplesRaw from '../data/handbook-examples.json'
 import rawMd from '../data/handbook.md?raw'
 import { getFirstInitial } from '../lib/pinyin'
-import { isInNavHotZone, navShouldShowOnPointer, navShouldShowOnScroll } from '../lib/navVisibility'
 import { useI18n } from '../lib/useI18n'
 import FlowBackground from '../components/layout/FlowBackground.vue'
 
+interface HandbookExampleRef { id: string; title: string }
+interface HandbookExamplesPayload {
+  counts: Record<string, number>
+  examples: Record<string, HandbookExampleRef[]>
+}
+
 const { t } = useI18n()
 const data = meta as IcebergMeta
+const examplesPayload = handbookExamplesRaw as HandbookExamplesPayload
 const buildDate = formatUnixDate(data.generatedAt)
 
 const LETTER_ORDER = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ#'.split('')
 
-interface GlossaryEntry { name: string; desc: string; initial: string; color?: string; emoji?: string }
-interface TabDef { key: string; heading: string; labelKey: string; source?: 'criteria' }
+interface GlossaryEntry {
+  name: string
+  desc: string
+  plainDesc: string
+  initial: string
+  color?: string
+  emoji?: string
+  kind?: 'category' | 'tag'
+  count?: number
+  examples?: HandbookExampleRef[]
+}
+interface TabDef { key: HandbookTab; heading: string; labelKey: string; source?: 'criteria' }
 
 // handbook.md 的二级标题即标签页；后续新增板块（组织、事件等）时在 md 加一节并在此注册
 // tab 主键以 lib/handbook.ts 为单一事实源（徽章深链共用），source 标记分类/标签所在页
-const TABS: TabDef[] = HANDBOOK_TABS.map((t) =>
-  t.key === 'criteria' ? { ...t, source: 'criteria' as const } : { ...t },
+const TABS: TabDef[] = HANDBOOK_TABS.map((tab) =>
+  tab.key === 'criteria' ? { ...tab, source: 'criteria' as const } : { ...tab },
 )
 
 const sections = parseSections(rawMd)
@@ -39,25 +56,38 @@ function buildEntries(def: TabDef): GlossaryEntry[] {
   const mdEntries = sections.get(def.heading) || {}
   const fallback = t('handbookPending')
   // 只留真的写过解释的词条：md 里还没有正文的（正文就是「待补充」占位）不展示。
-  // 占位在 md 里常带句号（「待补充。」），与 i18n 的回退文案不一定同形，故用模式判断。
   const PLACEHOLDER = /^(?:待补充|待补|To be added|未記入)[。.！!]?$/iu
   const hasBody = (desc: string) => {
     const d = (desc || '').trim()
     return !!d && d !== fallback && !PLACEHOLDER.test(d)
   }
   if (def.source === 'criteria') {
-    const cats = Object.entries(data.categoryColors).map(([name, color]) => ({
-      name,
-      desc: mdEntries[name] || fallback,
-      initial: getFirstInitial(name),
-      color,
-    }))
-    const tags = Object.entries(data.tagMap).map(([emoji, name]) => ({
-      name,
-      desc: mdEntries[name] || fallback,
-      initial: getFirstInitial(name),
-      emoji,
-    }))
+    const cats: GlossaryEntry[] = Object.entries(data.categoryColors).map(([name, color]) => {
+      const desc = mdEntries[name] || fallback
+      return {
+        name,
+        desc,
+        plainDesc: stripMdEm(desc),
+        initial: getFirstInitial(name),
+        color,
+        kind: 'category',
+        count: examplesPayload.counts[name],
+        examples: examplesPayload.examples[name] || [],
+      }
+    })
+    const tags: GlossaryEntry[] = Object.entries(data.tagMap).map(([emoji, name]) => {
+      const desc = mdEntries[name] || fallback
+      return {
+        name,
+        desc,
+        plainDesc: stripMdEm(desc),
+        initial: getFirstInitial(name),
+        emoji,
+        kind: 'tag',
+        count: examplesPayload.counts[name],
+        examples: examplesPayload.examples[name] || [],
+      }
+    })
     return [...cats, ...tags]
       .filter((e) => hasBody(e.desc))
       .sort((a, b) => a.initial.localeCompare(b.initial) || a.name.localeCompare(b.name, 'zh-CN'))
@@ -67,6 +97,7 @@ function buildEntries(def: TabDef): GlossaryEntry[] {
     .map(([name, desc]) => ({
       name,
       desc,
+      plainDesc: stripMdEm(desc),
       initial: getFirstInitial(name),
     }))
     .sort((a, b) => a.initial.localeCompare(b.initial) || a.name.localeCompare(b.name, 'zh-CN'))
@@ -77,12 +108,94 @@ const tabs = computed(() => TABS.map(def => ({
   label: t(def.labelKey),
   entries: buildEntries(def),
 })))
-const activeKey = ref<string>(TABS[0].key)
+
+const allTermTargets = computed<HandbookTermTarget[]>(() => {
+  const out: HandbookTermTarget[] = []
+  for (const tab of tabs.value) {
+    for (const e of tab.entries) {
+      out.push({ name: e.name, tab: tab.key })
+    }
+  }
+  return out
+})
+
+const linkedDescCache = computed(() => {
+  const map = new Map<string, string>()
+  const targets = allTermTargets.value
+  for (const tab of tabs.value) {
+    for (const e of tab.entries) {
+      map.set(`${tab.key}:${e.name}`, linkifyHandbookTerms(e.desc, e.name, targets))
+    }
+  }
+  return map
+})
+
+function linkedDescOf(tabKey: HandbookTab, e: GlossaryEntry): string {
+  return linkedDescCache.value.get(`${tabKey}:${e.name}`) ?? e.desc
+}
+
+type CriteriaKind = 'all' | 'category' | 'tag'
+const activeKey = ref<HandbookTab>(TABS[0].key)
+const criteriaKind = ref<CriteriaKind>('all')
+const keyword = ref('')
+
 const activeTab = computed(() => tabs.value.find(tab => tab.key === activeKey.value) || tabs.value[0])
+
+const criteriaCounts = computed(() => {
+  const criteriaEntries = tabs.value.find((tab) => tab.key === 'criteria')?.entries || []
+  let category = 0
+  let tag = 0
+  for (const e of criteriaEntries) {
+    if (e.kind === 'category') category++
+    else if (e.kind === 'tag') tag++
+  }
+  return { all: criteriaEntries.length, category, tag }
+})
+
+const trimmedKeyword = computed(() => keyword.value.trim().toLowerCase())
+
+function matchesKeyword(e: GlossaryEntry, q: string): boolean {
+  if (!q) return true
+  return e.name.toLowerCase().includes(q)
+    || e.plainDesc.toLowerCase().includes(q)
+    || (!!e.emoji && e.emoji.includes(q))
+    || (!!e.examples && e.examples.some((ex) => ex.title.toLowerCase().includes(q)))
+}
+
+const tabMatchCountMap = computed(() => {
+  const q = trimmedKeyword.value
+  const map = new Map<HandbookTab, number>()
+  for (const tab of tabs.value) {
+    if (!q) {
+      map.set(tab.key, tab.entries.length)
+      continue
+    }
+    map.set(tab.key, tab.entries.filter((e) => matchesKeyword(e, q)).length)
+  }
+  return map
+})
+
+const otherTabMatches = computed(() => {
+  if (!trimmedKeyword.value) return []
+  return tabs.value
+    .filter((tab) => tab.key !== activeKey.value)
+    .map((tab) => ({ key: tab.key, label: tab.label, count: tabMatchCountMap.value.get(tab.key) || 0 }))
+    .filter((item) => item.count > 0)
+})
+
+const filteredEntries = computed(() => {
+  let list = activeTab.value?.entries || []
+  if (activeKey.value === 'criteria' && criteriaKind.value !== 'all') {
+    list = list.filter((e) => e.kind === criteriaKind.value)
+  }
+  const q = trimmedKeyword.value
+  if (q) list = list.filter((e) => matchesKeyword(e, q))
+  return list
+})
 
 const groups = computed(() => {
   const map = new Map<string, GlossaryEntry[]>()
-  for (const entry of activeTab.value?.entries || []) {
+  for (const entry of filteredEntries.value) {
     const list = map.get(entry.initial) || []
     list.push(entry)
     map.set(entry.initial, list)
@@ -90,25 +203,121 @@ const groups = computed(() => {
   return [...map.entries()].sort((a, b) => LETTER_ORDER.indexOf(a[0]) - LETTER_ORDER.indexOf(b[0]))
 })
 
-// A-Z 快速跳转：只点亮当前板块真实存在的首字母
+// A-Z 快速跳转：仅在多字母分组且条目数足够多时展示，避免少条目板块/搜索结果出现空置字母条
 const activeLetter = ref('')
 const letters = computed(() => LETTER_ORDER.map(letter => ({
   letter,
   active: groups.value.some(([l]) => l === letter),
 })))
-const hasLetters = computed(() => letters.value.some(l => l.active))
+const showAzStrip = computed(() => groups.value.length > 1 && filteredEntries.value.length > 4)
 
-const statsText = computed(() =>
-  t('handbookStats')
+const isFiltering = computed(() =>
+  (activeKey.value === 'criteria' && criteriaKind.value !== 'all') || trimmedKeyword.value.length > 0,
+)
+
+const statsText = computed(() => {
+  if (isFiltering.value) {
+    return t('handbookFilteredStats')
+      .replace('{total}', String(activeTab.value?.entries.length || 0))
+      .replace('{shown}', String(filteredEntries.value.length))
+  }
+  return t('handbookStats')
     .replace('{total}', String(data.total))
-    .replace('{shown}', String(activeTab.value?.entries.length || 0)))
+    .replace('{shown}', String(activeTab.value?.entries.length || 0))
+})
 
-function selectTab(key: string) {
+const route = useRoute()
+const router = useRouter()
+
+let urlSyncTimer = 0
+let suppressRouteApply = false
+
+function buildUrlQuery(opts?: { keepTerm?: boolean }): Record<string, string> {
+  const q: Record<string, string> = {}
+  if (activeKey.value !== 'criteria') q.tab = activeKey.value
+  if (activeKey.value === 'criteria' && criteriaKind.value !== 'all') q.kind = criteriaKind.value
+  const search = keyword.value.trim()
+  if (search) q.q = search
+  if (typeof route.query.from === 'string' && route.query.from.startsWith('/')) q.from = route.query.from
+  if (opts?.keepTerm && typeof route.query.term === 'string' && route.query.term) {
+    q.tab = activeKey.value
+    q.term = route.query.term
+  }
+  return q
+}
+
+function queriesEqual(a: Record<string, unknown>, b: Record<string, string>): boolean {
+  const normA = Object.entries(a)
+    .filter(([, v]) => typeof v === 'string' && v.length > 0)
+    .sort(([k1], [k2]) => k1.localeCompare(k2))
+  const normB = Object.entries(b)
+    .filter(([, v]) => v.length > 0)
+    .sort(([k1], [k2]) => k1.localeCompare(k2))
+  if (normA.length !== normB.length) return false
+  return normA.every(([k, v], i) => normB[i][0] === k && normB[i][1] === v)
+}
+
+function syncUrl(opts?: { keepTerm?: boolean }) {
+  window.clearTimeout(urlSyncTimer)
+  const nextQuery = buildUrlQuery(opts)
+  if (queriesEqual(route.query, nextQuery)) return
+  suppressRouteApply = true
+  void router.replace({ path: '/handbook', query: nextQuery }).finally(() => {
+    suppressRouteApply = false
+  })
+}
+
+function scheduleUrlSync() {
+  window.clearTimeout(urlSyncTimer)
+  urlSyncTimer = window.setTimeout(() => syncUrl(), 160)
+}
+
+const hbNavRef = ref<HTMLElement | null>(null)
+const searchInputRef = ref<HTMLInputElement | null>(null)
+
+function selectTab(key: HandbookTab) {
   activeKey.value = key
   activeLetter.value = ''
-  navHidden.value = false
   termEls.clear()
+  syncUrl()
   nextTick(() => window.scrollTo({ top: 0, behavior: 'auto' }))
+}
+
+function selectCriteriaKind(kind: CriteriaKind) {
+  criteriaKind.value = kind
+  activeLetter.value = ''
+  syncUrl()
+}
+
+function clearSearch() {
+  keyword.value = ''
+  activeLetter.value = ''
+  syncUrl()
+}
+
+function onSearchKeydown(e: KeyboardEvent) {
+  if (e.key === 'Escape') {
+    if (keyword.value) {
+      e.preventDefault()
+      clearSearch()
+    } else {
+      searchInputRef.value?.blur()
+    }
+  }
+}
+
+function onGlobalKeydown(e: KeyboardEvent) {
+  if (e.key !== '/' || e.metaKey || e.ctrlKey || e.altKey) return
+  const tag = document.activeElement?.tagName
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || (document.activeElement as HTMLElement | null)?.isContentEditable) return
+  e.preventDefault()
+  searchInputRef.value?.focus()
+}
+
+function scrollBelowNav(el: HTMLElement, behavior: ScrollBehavior = 'smooth') {
+  const navBottom = hbNavRef.value?.getBoundingClientRect().bottom ?? 120
+  const targetTop = window.scrollY + el.getBoundingClientRect().top - Math.max(navBottom, 48) - 18
+  window.scrollTo({ top: Math.max(0, targetTop), behavior })
 }
 
 // A-Z 字母条：按钮引用表（滚动联动时用它把当前字母滚进可视区）
@@ -122,15 +331,14 @@ const bindLetterEl = (letter: string) => (el: unknown) => {
 let clickLock = 0
 function scrollToLetter(letter: string) {
   activeLetter.value = letter
-  navHidden.value = false
   clickLock = performance.now() + 600 // 平滑滚动期间不让联动抢走高亮
-  document.getElementById(`hb-letter-${letter}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  const el = document.getElementById(`hb-letter-${letter}`)
+  if (el) scrollBelowNav(el, 'smooth')
 }
 
 /** 当前视口顶部所在的首字母（吸顶导航下沿为准） */
 function currentLetter(): string {
-  const nav = document.querySelector('nav.sticky')
-  const limit = (nav?.getBoundingClientRect().bottom ?? 120) + 12
+  const limit = (hbNavRef.value?.getBoundingClientRect().bottom ?? 120) + 20
   let current = ''
   for (const [letter] of groups.value) {
     const el = document.getElementById(`hb-letter-${letter}`)
@@ -153,46 +361,15 @@ function revealLetter(letter: string) {
   }
 }
 
-// 导航变形：未贴住时透明，贴住后浮成卡片（与冰山图筛选栏同一语义）
+// 导航变形：未贴住时透明，贴住后浮成卡片（与冰山图筛选栏同一语义，但保持常驻不自动隐身）
 const stuck = ref(false)
-
-// 导航显隐：与冰山图筛选栏共用 lib/navVisibility 的规则（上滚显 / 下滚隐 / 热区直达）
-const navHidden = ref(false)
-const coarse = ref(false)
-let hotY = -1
-let lastY = 0
 let spyRaf = 0
-
-function onSpyPointer(e: MouseEvent) {
-  hotY = e.clientY
-  navHidden.value = navShouldShowOnPointer({
-    inHotZone: isInNavHotZone(e.clientY),
-    coarsePointer: coarse.value,
-    forceVisible: false,
-    alwaysVisible: !stuck.value,
-  }) === 'hide'
-}
 
 function onSpyScroll() {
   if (spyRaf) return
   spyRaf = requestAnimationFrame(() => {
     spyRaf = 0
-    const y = window.scrollY
-    const dy = y - lastY
-    lastY = y
-    const decision = navShouldShowOnScroll({
-      y,
-      dy,
-      inHotZone: isInNavHotZone(hotY),
-      coarsePointer: coarse.value,
-      forceVisible: false,
-      alwaysVisible: !stuck.value,
-    })
-    if (decision === 'show') navHidden.value = false
-    else if (decision === 'hide') navHidden.value = true
-
-    const navEl = document.querySelector<HTMLElement>('nav.hb-nav')
-    stuck.value = (navEl?.getBoundingClientRect().top ?? 999) <= 12
+    stuck.value = (hbNavRef.value?.getBoundingClientRect().top ?? 999) <= 16
     if (performance.now() < clickLock) return
     const letter = currentLetter()
     if (letter && letter !== activeLetter.value) {
@@ -211,9 +388,7 @@ function onTabKeydown(e: KeyboardEvent, index: number) {
   nextTick(() => document.getElementById(`hb-tab-${next.key}`)?.focus())
 }
 
-// L1：徽章深链（?tab=&term=）定位高亮。元素引用走 ref map，不污染 DOM id。
-const route = useRoute()
-const router = useRouter()
+// L1：徽章深链 / 术语互链（?tab=&term=&kind=&q=）定位高亮与 URL 状态同步
 const termEls = new Map<string, HTMLElement>()
 const bindTermEl = (name: string) => (el: unknown) => {
   if (el instanceof HTMLElement) termEls.set(name, el)
@@ -221,52 +396,69 @@ const bindTermEl = (name: string) => (el: unknown) => {
 }
 const flash = ref('')
 let flashTimer = 0
-async function applyDeepLink() {
+async function applyRouteState() {
+  if (suppressRouteApply) return
   const q = route.query
-  const tab = typeof q.tab === 'string' ? q.tab : ''
-  if (tab && HANDBOOK_TABS.some((t) => t.key === tab) && tab !== activeKey.value) {
-    activeKey.value = tab
+  const validTab = typeof q.tab === 'string' ? HANDBOOK_TABS.find((t) => t.key === q.tab)?.key : undefined
+  const targetTab = validTab ?? 'criteria'
+  if (targetTab !== activeKey.value) {
+    activeKey.value = targetTab
     activeLetter.value = ''
-    await nextTick()
+    termEls.clear()
   }
+
+  const rawKind = typeof q.kind === 'string' ? q.kind : 'all'
+  const nextKind: CriteriaKind = rawKind === 'category' || rawKind === 'tag' ? rawKind : 'all'
+  if (nextKind !== criteriaKind.value) criteriaKind.value = nextKind
+
+  const nextKeyword = typeof q.q === 'string' ? q.q : ''
+  if (nextKeyword !== keyword.value) keyword.value = nextKeyword
+
   const term = typeof q.term === 'string' ? q.term : ''
   if (!term) return
+
+  // 若目标词条被当前筛选或搜索挡住，放开筛选以确保深链与互链必达
+  if (!filteredEntries.value.some((e) => e.name === term)) {
+    criteriaKind.value = 'all'
+    keyword.value = ''
+  }
   await nextTick()
   const el = termEls.get(term)
   if (!el) return
-  el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  scrollBelowNav(el, 'smooth')
   flash.value = term
   window.clearTimeout(flashTimer)
   flashTimer = window.setTimeout(() => {
     if (flash.value === term) flash.value = ''
-  }, 1600)
+  }, 2000)
 }
 onMounted(() => {
-  applyDeepLink()
-  coarse.value = window.matchMedia('(hover: none)').matches
+  void applyRouteState()
   window.addEventListener('scroll', onSpyScroll, { passive: true })
-  window.addEventListener('mousemove', onSpyPointer, { passive: true })
+  window.addEventListener('keydown', onGlobalKeydown)
   onSpyScroll()
 })
 onUnmounted(() => {
   window.removeEventListener('scroll', onSpyScroll)
-  window.removeEventListener('mousemove', onSpyPointer)
+  window.removeEventListener('keydown', onGlobalKeydown)
   if (spyRaf) cancelAnimationFrame(spyRaf)
   if (flashTimer) window.clearTimeout(flashTimer)
+  if (urlSyncTimer) window.clearTimeout(urlSyncTimer)
 })
-watch(() => route.query, applyDeepLink)
+watch(() => route.query, () => { void applyRouteState() })
 watch(groups, () => nextTick(onSpyScroll))
 
 // L2：反向联动 —— 术语表（仅分类/标签页）设筛选后跳回冰山图。
-// 有色点的是分类（名即筛选值）；无色点有 emoji 的是标签，筛选值必须是 emoji
-// 本身（墙上 item.emojis 存的是 emoji，tagMap 的显示名匹配不上），缺失时回退显示名。
-// from 缺失时回主站。
 function viewInIceberg(e: GlossaryEntry) {
   const from = typeof route.query.from === 'string' && route.query.from.startsWith('/') ? route.query.from : '/'
   if (e.color) activeCategories.set([e.name])
   else activeTags.set([e.emoji || e.name])
   searchQuery.set('')
   router.push(from)
+}
+
+function exampleItemRoute(id: string) {
+  return { path: '/', query: { item: id } }
 }
 </script>
 
@@ -277,43 +469,81 @@ function viewInIceberg(e: GlossaryEntry) {
 
     <div class="relative z-10 mx-auto max-w-[1040px] px-4 pt-8 pb-16 sm:px-8 sm:pt-12 sm:pb-24">
       <header class="mb-8">
-      <router-link to="/home" class="hb-back">
-        <ArrowLeft :size="14" :stroke-width="2" aria-hidden="true" />
-        <span>{{ t('backToHome') }}</span>
-      </router-link>
-      <h1 class="h1-display">{{ t('handbookTitle') }}</h1>
-      <p class="max-w-2xl text-sm leading-[1.7] text-white-35 sm:text-base">{{ t('handbookIntro') }}</p>
-    </header>
+        <router-link to="/home" class="hb-back">
+          <ArrowLeft :size="14" :stroke-width="2" aria-hidden="true" />
+          <span>{{ t('backToHome') }}</span>
+        </router-link>
+        <h1 class="h1-display">{{ t('handbookTitle') }}</h1>
+        <p class="max-w-2xl text-sm leading-[1.7] text-white-35 sm:text-base">{{ t('handbookIntro') }}</p>
+      </header>
 
-    <!-- 快速筛选跳转栏：毛玻璃圆角胶囊，标题之下、滚动时吸顶常驻
-         注意：sticky 的包含块必须是整页容器，不能用只包住自身高度的 div 包裹，否则滚动后会一起滚出屏幕 -->
-    <div class="h-6" aria-hidden="true"></div>
-    <!-- 吸顶导航：选项卡（移动端三等分铺满，保证三个都完整可见）+ A-Z（自动换行，不横向滚动）
-         表面沿用全站的 v2 表面令牌（--v2-surface / --v2-r-lg / --v2-shadow-sm / --v2-blur） -->
-    <nav class="hb-nav sticky top-3 z-20" :class="{ 'hb-hidden': navHidden, stuck }" :aria-label="t('handbookTitle')">
-      <div class="hb-surface">
-        <div class="hb-tabs" role="tablist">
-          <button v-for="(tab, i) in tabs" :key="tab.key" :id="`hb-tab-${tab.key}`" type="button"
-            role="tab" :aria-selected="activeKey === tab.key" :aria-controls="`hb-panel-${tab.key}`"
-            class="hb-tab" :class="{ on: activeKey === tab.key }"
-            @click="selectTab(tab.key)" @keydown="onTabKeydown($event, i)">
-            <span class="hb-tab-label">{{ tab.label }}</span>
-            <span class="hb-tab-count">{{ tab.entries.length }}</span>
-          </button>
-        </div>
+      <!-- 快速筛选跳转栏：毛玻璃圆角工具条，滚动时吸顶常驻 -->
+      <div class="h-6" aria-hidden="true"></div>
+      <nav ref="hbNavRef" class="hb-nav sticky top-3 z-20" :class="{ stuck }" :aria-label="t('handbookTitle')">
+        <div class="hb-surface">
+          <div class="hb-tabs" role="tablist">
+            <button v-for="(tab, i) in tabs" :key="tab.key" :id="`hb-tab-${tab.key}`" type="button"
+              role="tab" :aria-selected="activeKey === tab.key" :aria-controls="`hb-panel-${tab.key}`"
+              class="hb-tab" :class="{ on: activeKey === tab.key }"
+              @click="selectTab(tab.key)" @keydown="onTabKeydown($event, i)">
+              <span class="hb-tab-label">{{ tab.label }}</span>
+              <span class="hb-tab-count">{{ tabMatchCountMap.get(tab.key) ?? tab.entries.length }}</span>
+            </button>
+          </div>
 
-        <div v-if="hasLetters" ref="azStrip" class="hb-az" aria-label="A-Z 快速跳转">
-          <div class="hb-az-inner">
-            <button v-for="l in letters" :key="l.letter" :ref="bindLetterEl(l.letter)" type="button" :disabled="!l.active"
-              :aria-current="activeLetter === l.letter ? 'true' : undefined"
-              class="hb-az-letter" :class="{ on: activeLetter === l.letter }"
-              @click="scrollToLetter(l.letter)">{{ l.letter }}</button>
+          <!-- 页内筛选行：分类/标签分离（仅划定标准）+ 关键词检索 -->
+          <div class="hb-controls">
+            <div v-if="activeKey === 'criteria'" class="hb-kind-group" role="group" :aria-label="t('filter')">
+              <button type="button" class="hb-kind-btn" :class="{ on: criteriaKind === 'all' }" @click="selectCriteriaKind('all')">
+                <span>{{ t('handbookFilterAll') }}</span>
+                <span class="hb-kind-count">{{ criteriaCounts.all }}</span>
+              </button>
+              <button type="button" class="hb-kind-btn" :class="{ on: criteriaKind === 'category' }" @click="selectCriteriaKind('category')">
+                <span>{{ t('handbookFilterCategories') }}</span>
+                <span class="hb-kind-count">{{ criteriaCounts.category }}</span>
+              </button>
+              <button type="button" class="hb-kind-btn" :class="{ on: criteriaKind === 'tag' }" @click="selectCriteriaKind('tag')">
+                <span>{{ t('handbookFilterTags') }}</span>
+                <span class="hb-kind-count">{{ criteriaCounts.tag }}</span>
+              </button>
+            </div>
+
+            <div class="hb-search-wrap" :class="{ 'ml-auto': activeKey === 'criteria', 'w-full': activeKey !== 'criteria' }">
+              <Search :size="13" :stroke-width="2" class="hb-search-icon" aria-hidden="true" />
+              <input
+                ref="searchInputRef"
+                v-model="keyword"
+                type="text"
+                inputmode="search"
+                :placeholder="t('handbookSearchPlaceholder')"
+                :aria-label="t('handbookSearchPlaceholder')"
+                class="hb-search-input"
+                @input="scheduleUrlSync"
+                @keydown="onSearchKeydown"
+              />
+              <button
+                v-if="keyword"
+                type="button"
+                class="hb-search-clear"
+                :aria-label="t('clearAll')"
+                @click="clearSearch"
+              >
+                <X :size="12" :stroke-width="2" />
+              </button>
+            </div>
+          </div>
+
+          <div v-if="showAzStrip" ref="azStrip" class="hb-az" aria-label="A-Z 快速跳转">
+            <div class="hb-az-inner">
+              <button v-for="l in letters" :key="l.letter" :ref="bindLetterEl(l.letter)" type="button" :disabled="!l.active"
+                :aria-current="activeLetter === l.letter ? 'true' : undefined"
+                class="hb-az-letter" :class="{ on: activeLetter === l.letter }"
+                @click="scrollToLetter(l.letter)">{{ l.letter }}</button>
+            </div>
           </div>
         </div>
-      </div>
-    </nav>
+      </nav>
 
-    <Transition name="fade-up" mode="out-in">
       <div v-if="activeTab" :id="`hb-panel-${activeTab.key}`" :key="activeTab.key"
         role="tabpanel" :aria-labelledby="`hb-tab-${activeTab.key}`" class="pt-8">
         <template v-if="groups.length">
@@ -325,49 +555,97 @@ function viewInIceberg(e: GlossaryEntry) {
 
             <!-- 词条百科式排版：只留标题与解释，不用卡片框住每个词条 -->
             <article v-for="e in entries" :key="e.name" :ref="bindTermEl(e.name)" class="hb-term mb-7 last:mb-0" :class="{ 'hb-flash': flash === e.name }">
-              <h3 class="mb-1.5 flex items-baseline gap-2 text-base font-bold leading-[1.4] text-white-85">
+              <h3 class="mb-1.5 flex flex-wrap items-baseline gap-2 text-base font-bold leading-[1.4] text-white-85">
                 <!-- 引导槽：emoji 与色点共用同一固定宽度（w-6），保证名字列在整张列表里对齐 -->
                 <span v-if="e.emoji" class="inline-flex w-6 shrink-0 items-center justify-center self-center text-base leading-none" aria-hidden="true">{{ e.emoji }}</span>
                 <span v-else-if="e.color" class="inline-flex w-6 shrink-0 items-center justify-center self-center" aria-hidden="true">
                   <span class="h-2.5 w-2.5 rounded-full" :style="{ backgroundColor: e.color }"></span>
                 </span>
                 <span>{{ e.name }}</span>
-                <button v-if="activeKey === 'criteria'" type="button" class="hb-viewin" :title="t('viewInIceberg')" :aria-label="`${t('viewInIceberg')}：${e.name}`" @click="viewInIceberg(e)">
-                  <Eye :size="14" :stroke-width="1.8" aria-hidden="true" />
-                </button>
+                <span v-if="typeof e.count === 'number'" class="font-mono text-micro font-normal tabular-nums text-white-30">
+                  {{ t('handbookEntryCount').replace('{count}', String(e.count)) }}
+                </span>
               </h3>
-              <RichText class="hb-desc max-w-[640px] text-sm leading-[1.85] text-white-55" :text="e.desc" />
+              <RichText class="hb-desc max-w-[640px] text-sm leading-[1.85] text-white-55" :text="linkedDescOf(activeTab.key, e)" />
+
+              <div v-if="e.examples?.length || activeKey === 'criteria'" class="mt-2.5 flex max-w-[640px] flex-wrap items-center gap-x-2 gap-y-1.5 text-xs">
+                <template v-if="e.examples?.length">
+                  <span class="text-tiny text-white-32">{{ t('handbookExamplesLabel') }}</span>
+                  <router-link
+                    v-for="ex in e.examples"
+                    :key="ex.id"
+                    :to="exampleItemRoute(ex.id)"
+                    class="rounded-xs border border-white-08 bg-white-03 px-2 py-0.5 text-tiny text-white-60 transition-colors hover:border-accent/40 hover:bg-accent/10 hover:text-accent-soft"
+                  >
+                    {{ ex.title }}
+                  </router-link>
+                </template>
+                <button
+                  v-if="activeKey === 'criteria'"
+                  type="button"
+                  class="hb-viewin"
+                  @click="viewInIceberg(e)"
+                >
+                  <span>{{ t('viewInIceberg') }}</span>
+                  <ArrowUpRight :size="11" :stroke-width="2" aria-hidden="true" />
+                </button>
+              </div>
             </article>
           </section>
         </template>
 
         <div v-else class="rounded-xl border border-dashed border-white-08 bg-white-02 px-6 py-12 text-center">
-          <p class="text-sm text-white-35">{{ t('handbookEmpty') }}</p>
+          <p class="text-sm text-white-35">{{ isFiltering ? t('noResults') : t('handbookEmpty') }}</p>
+          <div v-if="otherTabMatches.length" class="mt-4 flex flex-wrap items-center justify-center gap-2 text-xs">
+            <span class="text-white-40">{{ t('handbookOtherTabMatches') }}</span>
+            <button
+              v-for="other in otherTabMatches"
+              :key="other.key"
+              type="button"
+              class="rounded-xs border border-white-10 bg-white-04 px-2.5 py-1 text-tiny text-white-80 transition-colors hover:border-accent/40 hover:text-accent-soft"
+              @click="selectTab(other.key)"
+            >
+              {{ other.label }} ({{ other.count }})
+            </button>
+          </div>
+          <button
+            v-if="isFiltering"
+            type="button"
+            class="mt-3 text-xs text-accent-soft transition-colors hover:text-white"
+            @click="criteriaKind = 'all'; keyword = ''; syncUrl()"
+          >
+            {{ t('clearAll') }}
+          </button>
         </div>
       </div>
-    </Transition>
 
-        <footer class="mt-14 border-t border-white-04 pt-4 text-xs text-white-30">
-          {{ buildDate }} · {{ statsText }}
-        </footer>
+      <footer class="mt-14 border-t border-white-04 pt-4 text-xs text-white-30">
+        {{ buildDate }} · {{ statsText }}
+      </footer>
     </div>
-
   </div>
-  </template>
+</template>
 
 <style scoped>
-/* 深链定位目标：吸顶导航补偿 + 高亮描边 */
-.hb-term { scroll-margin-top: 12rem; }
-.hb-flash { outline: 1px solid var(--white-40); outline-offset: 6px; border-radius: 6px; }
-/* 反向回跳（仅分类/标签页）：半透明眼睛，不抢目录阅读节奏 */
-.hb-viewin {
-  display: inline-flex; align-items: center;
-  background: none; border: none; cursor: pointer; padding: 2px;
-  color: var(--white-35); opacity: 0.45; transition: opacity 0.15s, color 0.15s;
+/* 深链定位目标：吸顶导航补偿 + 高亮聚焦 */
+.hb-term {
+  scroll-margin-top: 9.5rem;
+  border-radius: var(--radius-md);
+  transition: background-color 0.35s ease, box-shadow 0.35s ease;
 }
-.hb-viewin:hover { opacity: 1; color: var(--white-85); }
-/* 词条描述：段落/引用块与段内硬换行由 ui/RichText 统一负责，
-   这里只保留 .hb-desc 作为宿主类（排印用 Tailwind 工具类给） */
+.hb-flash {
+  background: color-mix(in srgb, var(--color-accent) 7%, transparent);
+  box-shadow: -3px 0 0 var(--color-accent), 0 0 0 8px color-mix(in srgb, var(--color-accent) 7%, transparent);
+}
+/* 反向回跳（仅分类/标签页）：置于词条示例行末，明确可读 */
+.hb-viewin {
+  display: inline-flex; align-items: center; gap: 0.2rem;
+  margin-left: auto;
+  background: none; border: none; cursor: pointer; padding: 0.125rem 0.25rem;
+  font-size: var(--font-tiny); color: var(--white-40);
+  transition: color 0.15s;
+}
+.hb-viewin:hover { color: var(--color-accent-soft); }
 
 /* 返回：与 3D / 深潜页同款（lucide 箭头 + backToHome），放在标题上方当面包屑 */
 .hb-back {
@@ -376,15 +654,6 @@ function viewInIceberg(e: GlossaryEntry) {
   transition: color 0.2s;
 }
 .hb-back:hover { color: var(--white-85); }
-
-
-/* 吸顶导航：上滚显、下滚隐 */
-.hb-nav { transition: opacity 0.25s ease, transform 0.25s ease, visibility 0s; }
-.hb-nav.hb-hidden {
-  opacity: 0; transform: translateY(-8px); visibility: hidden;
-  transition: opacity 0.25s ease, transform 0.25s ease, visibility 0s 0.25s;
-  pointer-events: none;
-}
 
 /* 吸顶导航：沿用全站 v2 表面令牌，与 ICEBERG / 专题页的卡片表面同源 */
 .hb-surface {
@@ -406,7 +675,7 @@ function viewInIceberg(e: GlossaryEntry) {
   -webkit-backdrop-filter: blur(var(--v2-blur));
 }
 
-/* 选项卡：移动端三等分铺满（三个标签都完整可见），桌面端按内容宽度排 */
+/* 选项卡：移动端三等分铺满（三个标签都完整可见） */
 .hb-tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.25rem; padding: 0.35rem 0.5rem; }
 .hb-tab {
   display: inline-flex; align-items: center; justify-content: center; gap: 0.375rem;
@@ -421,7 +690,87 @@ function viewInIceberg(e: GlossaryEntry) {
 .hb-tab-count { font-size: var(--font-micro); font-weight: 400; color: var(--white-30); font-variant-numeric: tabular-nums; }
 .hb-tab.on .hb-tab-count { color: var(--white-55); }
 
-/* A-Z：自动换行（宽屏一行、窄屏三行），全部字母始终可见，不做横向滚动 */
+/* 筛选与搜索行 */
+.hb-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.35rem 0.625rem;
+  border-top: 1px solid var(--white-05);
+}
+.hb-kind-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+.hb-kind-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  height: 1.625rem;
+  padding: 0 0.55rem;
+  border-radius: var(--radius-sm);
+  font-size: var(--font-tiny);
+  font-weight: 500;
+  color: var(--white-45);
+  transition: color 0.15s, background-color 0.15s;
+}
+.hb-kind-btn:hover { color: var(--white-85); background: var(--white-05); }
+.hb-kind-btn.on { color: var(--white-95); background: var(--white-10); }
+.hb-kind-count {
+  font-size: var(--font-micro);
+  color: var(--white-30);
+  font-variant-numeric: tabular-nums;
+}
+.hb-kind-btn.on .hb-kind-count { color: var(--white-55); }
+
+.hb-search-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: 11rem;
+  flex: 1 1 12rem;
+  max-width: 16rem;
+}
+.hb-search-wrap.w-full { max-width: none; }
+.hb-search-icon {
+  position: absolute;
+  left: 0.5rem;
+  color: var(--white-32);
+  pointer-events: none;
+}
+.hb-search-input {
+  height: 1.75rem;
+  width: 100%;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--white-08);
+  background: var(--white-03);
+  padding: 0 1.6rem 0 1.65rem;
+  font-size: var(--font-xs);
+  color: var(--white-90);
+  transition: border-color 0.15s, background-color 0.15s;
+}
+.hb-search-input::placeholder { color: var(--white-32); }
+.hb-search-input:focus {
+  outline: none;
+  border-color: var(--white-22);
+  background: var(--white-05);
+}
+.hb-search-clear {
+  position: absolute;
+  right: 0.3rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.25rem;
+  height: 1.25rem;
+  color: var(--white-40);
+  transition: color 0.15s;
+}
+.hb-search-clear:hover { color: var(--white-90); }
+
+/* A-Z */
 .hb-az {
   display: flex; gap: 0.125rem;
   padding: 0.3rem 0.5rem 0.4rem;
@@ -448,8 +797,8 @@ function viewInIceberg(e: GlossaryEntry) {
   .hb-az-letter { height: 1.5rem; min-width: 1.25rem; flex: 1; max-width: 2rem; font-size: var(--font-xs); }
 }
 @media (max-width: 639px) {
-  /* 窄屏字母条可横向滚动：裁切边内缩到距外边界 10px，而不是贴着面板外沿切断；
-     容器内留 12px 内距，保证静止时首尾字母不被内缩的裁切刀口切到 */
+  .hb-controls { padding: 0.35rem 0.5rem; }
+  .hb-search-wrap { max-width: none; flex: 1 1 100%; }
   .hb-az {
     padding: 0.25rem 0 0.3rem;
     -webkit-mask-image: linear-gradient(to right, transparent 0 10px, #000 10px, #000 calc(100% - 10px), transparent calc(100% - 10px) 100%);
@@ -458,5 +807,4 @@ function viewInIceberg(e: GlossaryEntry) {
   .hb-az-inner { padding: 0 0.75rem; }
   .hb-az-letter { height: 1.75rem; min-width: 1.875rem; font-size: var(--font-tiny); }
 }
-
 </style>

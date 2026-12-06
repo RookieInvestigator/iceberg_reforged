@@ -63,24 +63,27 @@ export function parseSections(md: string): Map<string, Record<string, string>> {
 }
 
 let criteriaDescCache: Record<string, string> | null = null
+let criteriaDescCacheMd = ''
 
 /** 「划定标准」节的名 → 释义表（分类 + 标签；徽章 hover 预览用，惰性单例）。 */
 export function getCriteriaDescMap(rawMd: string): Record<string, string> {
-  if (!criteriaDescCache) {
+  if (!criteriaDescCache || criteriaDescCacheMd !== rawMd) {
     const sections = parseSections(rawMd)
     criteriaDescCache = sections.get('划定标准') || {}
+    criteriaDescCacheMd = rawMd
   }
   return criteriaDescCache
 }
 
 let shortCache: Record<string, string> | null = null
+let shortCacheMd = ''
 
 /**
  * 全节的名 → 短版表（释义首行 `> ` 开头即短版；徽章 hover 优先显示，无则回退全文）。
  * 与 parseSections 同源解析，两表互补（短版行已从 desc 剥离，不会重复出现）。
  */
 export function getShortMap(rawMd: string): Record<string, string> {
-  if (!shortCache) {
+  if (!shortCache || shortCacheMd !== rawMd) {
     const out: Record<string, string> = {}
     const parts = rawMd.split(/\r?\n## /)
     for (const part of parts.slice(1)) {
@@ -98,6 +101,113 @@ export function getShortMap(rawMd: string): Record<string, string> {
       }
     }
     shortCache = out
+    shortCacheMd = rawMd
   }
   return shortCache
+}
+
+export interface HandbookTermTarget {
+  name: string
+  tab: HandbookTab
+}
+
+const TERM_ALIASES: Readonly<Record<string, string>> = {
+  邪教组织: '会道门・秘密结社・新宗教运动・邪教',
+  邪教: '会道门・秘密结社・新宗教运动・邪教',
+  伪科学: '边缘科学・伪科学',
+  都市传说: '都市传说・超自然事件・超常经历',
+  边缘理论: '阴谋论・边缘理论',
+}
+
+const NO_PLAIN_AUTOLINK_TERMS: ReadonlySet<string> = new Set([
+  '冰山图',
+  '日本',
+  '游戏',
+  '佛教',
+])
+
+const PROTECTED_PLAIN_PHRASES = ['中文兔子洞冰山图', '历史学家'] as const
+
+function handbookHref(tab: HandbookTab, term: string): string {
+  return `/handbook?tab=${encodeURIComponent(tab)}&term=${encodeURIComponent(term)}`
+}
+
+/**
+ * 手册内术语互链预处理：
+ * 1) 把 `==词条名==`（或常见别名，如 `==邪教组织==`）且指向有效非自身词条的强调，转为 `==[词条名](深链)==`；
+ * 2) 对正文中尚未包裹链接或强调的其他有效术语，将首次出现的术语转为 `[术语](深链)`（按最长优先、跳过已有 `[...](...)`、`中文兔子洞冰山图`、通用高频词如 `冰山图` 与自身标题）。
+ */
+export function linkifyHandbookTerms(
+  desc: string,
+  currentName: string,
+  terms: readonly HandbookTermTarget[],
+): string {
+  if (!desc || terms.length === 0) return desc
+  const byName = new Map<string, HandbookTermTarget>()
+  for (const t of terms) {
+    if (t.name && !byName.has(t.name)) byName.set(t.name, t)
+  }
+
+  const resolveTarget = (raw: string): HandbookTermTarget | null => {
+    const clean = raw.trim()
+    const direct = byName.get(clean)
+    if (direct && direct.name !== currentName) return direct
+    const aliasName = TERM_ALIASES[clean]
+    if (aliasName) {
+      const aliased = byName.get(aliasName)
+      if (aliased && aliased.name !== currentName) return aliased
+    }
+    return null
+  }
+
+  const linkedTerms = new Set<string>()
+
+  // 1) 先处理显式 ==...== 强调块（跳过内部已含链接的片段）
+  let out = desc.replace(/==([^=\n]+)==/g, (full, inner: string) => {
+    if (/\[[^\]]+\]\([^)]+\)/.test(inner)) return full
+    const target = resolveTarget(inner)
+    if (!target) return full
+    linkedTerms.add(target.name)
+    return `==[${inner}](${handbookHref(target.tab, target.name)})==`
+  })
+
+  // 2) 对正文中纯文本的其它术语按「最长优先」做首次互链（保护已有 [...] (...)、==...== 与站点全称等复合词）
+  const matchable = terms
+    .filter((t) =>
+      t.name !== currentName
+      && !linkedTerms.has(t.name)
+      && !NO_PLAIN_AUTOLINK_TERMS.has(t.name)
+      && t.name.length >= 2,
+    )
+    .sort((a, b) => b.name.length - a.name.length)
+
+  if (matchable.length === 0) return out
+
+  const targetByName = new Map(matchable.map((t) => [t.name, t]))
+  const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const TERM_RE = new RegExp(matchable.map((t) => escapeRe(t.name)).join('|'), 'g')
+  const TOKEN_RE = new RegExp(
+    `(\\[[^\\]]+\\]\\([^)\\s]+\\)|==[^=\\n]+==|《[^》\\n]+》|${PROTECTED_PLAIN_PHRASES.map(escapeRe).join('|')})`,
+    'g',
+  )
+
+  return out
+    .split(TOKEN_RE)
+    .map((part, idx) => {
+      // 奇数位是保护块（已有链接或高亮块）
+      if (idx % 2 === 1) return part
+      return part.replace(TERM_RE, (matched, offset: number, whole: string) => {
+        const target = targetByName.get(matched)
+        if (!target || linkedTerms.has(target.name)) return matched
+        // 避免英文词（如 ARG）命中单词内部子串
+        if (/^[A-Za-z0-9]+$/.test(matched)) {
+          const before = offset > 0 ? whole[offset - 1] : ''
+          const after = offset + matched.length < whole.length ? whole[offset + matched.length] : ''
+          if (/[A-Za-z0-9]/.test(before) || /[A-Za-z0-9]/.test(after)) return matched
+        }
+        linkedTerms.add(target.name)
+        return `[${matched}](${handbookHref(target.tab, target.name)})`
+      })
+    })
+    .join('')
 }

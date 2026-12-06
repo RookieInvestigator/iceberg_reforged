@@ -1,4 +1,4 @@
-import { atom } from 'nanostores'
+import { atom } from './reactiveAtom'
 import { supabase, getSession, onAuthChange } from './supabase'
 import { user, isSupabaseReady } from './userState'
 import { reportError } from './report'

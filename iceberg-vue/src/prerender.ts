@@ -10,10 +10,9 @@ import handbookRaw from './data/handbook.md?raw'
 import onThisDayRaw from './data/on-this-day.csv?raw'
 import { parseCSV } from './lib/csv'
 import { canonicalUrl, SITE_ORIGIN } from './lib/site'
-import { normalizeData } from './lib/data'
-import { loadAppendix } from './lib/iceberg/appendix'
-import { applyOverrides } from './lib/iceberg/overrides'
-import { applyCategories, itemCategories } from './lib/iceberg/extraCategories'
+import { loadAppendix } from './lib/iceberg/appendixRaw'
+import { itemCategories } from './lib/iceberg/extraCategories'
+import { compileIcebergDataset } from './lib/iceberg/compileDataset'
 import { categorySlug } from './lib/iceberg/categorySlug'
 import { toPlainText } from './lib/richText'
 
@@ -51,26 +50,10 @@ const OTD_COUNT = parseCSV(onThisDayRaw).length
 // canonical / og:url 一律指向 site.config.json 里的域名（无论从哪个部署访问）。
 
 /**
- * 与浏览器端**同一条装配链**：normalizeData → 副表解析 → 标量订正 → 分类装配
- * （复用 `useIcebergDataSource` 的装配顺序，而不是另写一份数据读取 —— 抽两份必然漂移）。
- *
- * 分类聚合页要直出「被副表订正过的」标题和正文：只读原始 iceberg.json 会漏掉
- * `overrides.csv` 的覆盖值与 `categories.csv` 的副分类（挂了副分类的词条在原始
- * 数据里只有主分类，用它筛选就会漏词条）。
+ * 与构建期分片产物完全同源的数据装配链：compileIcebergDataset
  */
-const assembledItems: Array<IcebergItem & { tier: string }> = (() => {
-  const normalized = normalizeData(raw)
-  const appendix = loadAppendix()
-  const nameToEmoji: Record<string, string> = {}
-  for (const [emoji, name] of Object.entries(normalized.tagMap || {})) nameToEmoji[name] = emoji
-  applyOverrides(Object.values(normalized.tiers).flat(), appendix.overrides, { nameToEmoji })
-  applyCategories(normalized, appendix.categories)
-  const out: Array<IcebergItem & { tier: string }> = []
-  for (const [tierName, items] of Object.entries(normalized.tiers)) {
-    for (const batch of items || []) out.push({ ...batch, tier: tierName })
-  }
-  return out
-})()
+const compiled = compileIcebergDataset(raw, loadAppendix(), 'corner')
+const assembledItems: Array<IcebergItem & { tier: string }> = compiled.items
 
 /** 分类名 → 该分类下词条（按 `categories` 判，含副表追加的副分类），按标题排序 */
 function itemsOfCategory(category: string) {
@@ -536,13 +519,6 @@ export async function prerender({ url }: { url: string }) {
           },
         },
       }),
-    }
-  }
-  if (url === '/legacy') {
-    return {
-      html: homeHtml(),
-      links: baseLinks,
-      head: headFor('/legacy', `${SITE}（经典版）`, `中文兔子洞冰山图经典浏览界面，收录 ${TOTAL_ITEMS} 条中文怪谈、都市传说、未解之谜与亚文化冷知识词条。`, { noindex: true }),
     }
   }
   if (url === '/home') {

@@ -2,18 +2,21 @@
 import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
 import { ChevronLeft, ChevronRight, ArrowUpRight, ArrowRight, Search, X } from '@lucide/vue'
 import { useRoute, useRouter } from 'vue-router'
-import { useStore } from '@nanostores/vue'
 import { detailMode } from '../../lib/settingsStore'
 import { useI18n } from '../../lib/useI18n'
 import { url } from '../../lib/baseUrl'
 import {
   buildCalendarCells,
+  formatAnniversaryLabel,
   formatMMDDLabel,
   formatYearHeading,
   getAdjacentRecordedDate,
+  getDaysInCalendarMonth,
+  getEventAnniversary,
   getMonthChronicleGroups,
   getSortedRecordedDates,
   groupEventsByYear,
+  parseDateJumpInput,
   parseDateParam,
   searchOnThisDayEvents,
   toMMDD,
@@ -30,7 +33,7 @@ const props = withDefaults(defineProps<{
 const { t, lang } = useI18n()
 const route = useRoute()
 const router = useRouter()
-const mode = useStore(detailMode)
+const mode = detailMode
 
 const contentScrollRef = ref<HTMLElement | null>(null)
 const viewMode = ref<'day' | 'month'>('day')
@@ -46,12 +49,12 @@ const fromSource = computed(() => {
   // from=v3 是历史遗留（V3 曾挂在 /v3），一律视为从主图来
   return f === 'v3' || f === 'v2' ? 'v2' : ''
 })
-const backTarget = computed(() => (fromSource.value ? '/legacy' : '/home'))
+const backTarget = computed(() => (fromSource.value ? '/' : '/home'))
 const backLabel = computed(() => (fromSource.value ? t('otdBackToIceberg') : t('backToHome')))
 
 function goItem(itemId: string) {
   if (fromSource.value) {
-    router.push({ path: '/legacy', query: { item: itemId } })
+    router.push({ path: '/', query: { item: itemId } })
     return
   }
   if (mode.value === 'modal') {
@@ -89,7 +92,12 @@ const nextRecorded = computed(() => getAdjacentRecordedDate(recordedDates.value,
 
 const trimmedSearch = computed(() => searchQuery.value.trim())
 const isSearching = computed(() => trimmedSearch.value.length > 0)
+const parsedSearchDate = computed(() => parseDateJumpInput(trimmedSearch.value))
 const searchResults = computed(() => searchOnThisDayEvents(eventsList.value, trimmedSearch.value))
+
+const selectedMonthNum = computed(() => currentDate.value.getMonth() + 1)
+const selectedDayNum = computed(() => currentDate.value.getDate())
+const monthDayCount = computed(() => getDaysInCalendarMonth(selectedMonthNum.value))
 
 function scrollChronicleTop() {
   nextTick(() => {
@@ -117,6 +125,21 @@ function goDate(d: Date, opts?: { syncUrl?: boolean }) {
   scrollChronicleTop()
 }
 
+function goMonthDay(monthOneBased: number, dayOneBased: number) {
+  const maxDay = getDaysInCalendarMonth(monthOneBased)
+  const clampedDay = Math.min(Math.max(1, dayOneBased), maxDay)
+  const mmdd = `${pad(monthOneBased)}-${pad(clampedDay)}`
+  const baseYear = monthOneBased === 2 && clampedDay === 29 ? 2024 : today.getFullYear()
+  const parsed = parseDateParam(mmdd, baseYear)
+  if (parsed) goDate(parsed)
+}
+
+function onSearchEnter() {
+  if (parsedSearchDate.value) {
+    jumpToRecorded(parsedSearchDate.value)
+  }
+}
+
 function goToday() {
   goDate(new Date())
 }
@@ -132,7 +155,7 @@ function goNextDay() {
 }
 function jumpToRecorded(mmdd: string | null) {
   if (!mmdd) return
-  const d = parseDateParam(mmdd, currentDate.value.getFullYear())
+  const d = parseDateParam(mmdd, today.getFullYear())
   if (d) goDate(d)
 }
 
@@ -164,6 +187,14 @@ function isSelected(mmdd: string) {
 }
 function isTodayGrid(mmdd: string) {
   return todayMMDD === mmdd
+}
+function anniversaryFor(date: string, year: string) {
+  const anniv = getEventAnniversary(date, year, today)
+  if (!anniv) return null
+  return {
+    ...anniv,
+    label: formatAnniversaryLabel(anniv, lang.value),
+  }
 }
 
 watch(
@@ -254,11 +285,30 @@ onUnmounted(() => {
             </button>
           </div>
 
-          <!-- 月份栏 + 移动端折叠按钮 -->
-          <div class="mt-7 flex items-center justify-between">
-            <span class="text-sm font-semibold tabular-nums text-white-75">
-              {{ getMonthName(new Date(calendarYear, calendarMonth)) }} {{ calendarYear }}
-            </span>
+          <!-- 月份栏 + 快速定位月日 + 移动端折叠按钮 -->
+          <div class="mt-7 flex items-center justify-between gap-2">
+            <div class="flex items-center gap-1.5">
+              <select
+                :value="selectedMonthNum"
+                :aria-label="t('otdSelectMonth')"
+                class="h-7 cursor-pointer rounded-md border border-white-10 bg-black/50 px-1.5 text-xs font-semibold tabular-nums text-white-85 transition-colors hover:border-white-25 focus:border-accent/60 focus:outline-none"
+                @change="goMonthDay(Number(($event.target as HTMLSelectElement).value), selectedDayNum)"
+              >
+                <option v-for="m in 12" :key="m" :value="m" class="bg-surface text-white">
+                  {{ getMonthName(new Date(2024, m - 1, 1)) }}
+                </option>
+              </select>
+              <select
+                :value="selectedDayNum"
+                :aria-label="t('otdSelectDay')"
+                class="h-7 cursor-pointer rounded-md border border-white-10 bg-black/50 px-1.5 text-xs font-semibold tabular-nums text-white-85 transition-colors hover:border-white-25 focus:border-accent/60 focus:outline-none"
+                @change="goMonthDay(selectedMonthNum, Number(($event.target as HTMLSelectElement).value))"
+              >
+                <option v-for="d in monthDayCount" :key="d" :value="d" class="bg-surface text-white">
+                  {{ pad(d) }}
+                </option>
+              </select>
+            </div>
 
             <div class="flex items-center gap-1">
               <button
@@ -357,7 +407,7 @@ onUnmounted(() => {
               </button>
             </nav>
 
-            <div class="relative w-36 sm:w-48">
+            <div class="relative w-44 sm:w-56">
               <Search :size="13" :stroke-width="2" class="pointer-events-none absolute top-1/2 left-0 -translate-y-1/2 text-white-35" aria-hidden="true" />
               <input
                 v-model="searchQuery"
@@ -366,6 +416,7 @@ onUnmounted(() => {
                 enterkeyhint="search"
                 :placeholder="t('otdSearchPlaceholder')"
                 class="h-7 w-full border-b border-transparent bg-transparent pr-5 pl-5 text-xs text-white-90 placeholder:text-white-32 transition-colors focus:border-white-25 focus:outline-none"
+                @keydown.enter="onSearchEnter"
               />
               <button
                 v-if="searchQuery"
@@ -381,8 +432,24 @@ onUnmounted(() => {
 
           <!-- 1. 搜索模式 -->
           <template v-if="isSearching">
-            <p v-if="searchResults.length === 0" class="py-16 text-center text-sm text-white-42">
+            <div v-if="parsedSearchDate" class="mb-6 flex items-center justify-between border-b border-white-08 pb-4">
+              <span class="text-xs text-white-55">
+                {{ formatMMDDLabel(parsedSearchDate, lang) }}
+              </span>
+              <button
+                type="button"
+                class="inline-flex items-center gap-1.5 rounded-md border border-accent/35 bg-accent/12 px-3 py-1 text-xs font-medium text-accent-soft transition-colors hover:bg-accent/22 hover:text-white"
+                @click="jumpToRecorded(parsedSearchDate)"
+              >
+                <span>{{ t('otdJumpToDate') }}</span>
+                <ArrowRight :size="12" :stroke-width="2" aria-hidden="true" />
+              </button>
+            </div>
+            <p v-if="searchResults.length === 0 && !parsedSearchDate" class="py-16 text-center text-sm text-white-42">
               {{ t('otdNoMatches') }}
+            </p>
+            <p v-else-if="searchResults.length === 0" class="py-10 text-center text-sm text-white-42">
+              {{ t('noEvents') }}
             </p>
             <div v-else class="divide-y divide-white-06">
               <article v-for="(event, i) in searchResults" :key="`${event.date}-${event.year}-${i}`" class="py-5 first:pt-0">
@@ -396,6 +463,15 @@ onUnmounted(() => {
                   </button>
                   <span class="text-white-18" aria-hidden="true">·</span>
                   <span>{{ formatYearHeading(event.year, lang, t('otdYearUnknown')) }}</span>
+                  <span
+                    v-if="anniversaryFor(event.date, event.year)"
+                    class="rounded-xs px-1.5 py-0.5 text-micro"
+                    :class="anniversaryFor(event.date, event.year)!.isExactToday
+                      ? 'bg-accent/20 font-medium text-accent-bright'
+                      : 'bg-accent/12 text-accent-soft'"
+                  >
+                    {{ anniversaryFor(event.date, event.year)!.label }}
+                  </span>
                 </div>
                 <h2 class="text-base font-semibold leading-snug text-white-92">{{ event.title }}</h2>
                 <p v-if="event.desc" class="mt-1.5 text-sm leading-[1.85] text-white-55">{{ event.desc }}</p>
@@ -427,8 +503,17 @@ onUnmounted(() => {
                 </h2>
                 <div class="divide-y divide-white-05">
                   <article v-for="(event, i) in dayGroup.events" :key="`${event.year}-${i}`" class="py-4 first:pt-0">
-                    <div class="mb-1 font-mono text-xs tabular-nums text-white-40">
-                      {{ formatYearHeading(event.year, lang, t('otdYearUnknown')) }}
+                    <div class="mb-1 flex items-center gap-2 font-mono text-xs tabular-nums text-white-40">
+                      <span>{{ formatYearHeading(event.year, lang, t('otdYearUnknown')) }}</span>
+                      <span
+                        v-if="anniversaryFor(event.date, event.year)"
+                        class="rounded-xs px-1.5 py-0.5 text-micro"
+                        :class="anniversaryFor(event.date, event.year)!.isExactToday
+                          ? 'bg-accent/20 font-medium text-accent-bright'
+                          : 'bg-accent/12 text-accent-soft'"
+                      >
+                        {{ anniversaryFor(event.date, event.year)!.label }}
+                      </span>
                     </div>
                     <h3 class="text-base font-semibold leading-snug text-white-92">{{ event.title }}</h3>
                     <p v-if="event.desc" class="mt-1.5 text-sm leading-[1.85] text-white-55">{{ event.desc }}</p>
@@ -467,8 +552,17 @@ onUnmounted(() => {
 
             <div v-else class="space-y-9">
               <section v-for="group in groupedEvents" :key="group.year">
-                <h2 class="mb-3 font-mono text-xs font-semibold tabular-nums text-accent-soft/85">
-                  {{ formatYearHeading(group.year, lang, t('otdYearUnknown')) }}
+                <h2 class="mb-3 flex items-center gap-2 font-mono text-xs font-semibold tabular-nums text-accent-soft/85">
+                  <span>{{ formatYearHeading(group.year, lang, t('otdYearUnknown')) }}</span>
+                  <span
+                    v-if="anniversaryFor(currentMMDD, group.year)"
+                    class="rounded-xs px-1.5 py-0.5 font-medium text-micro"
+                    :class="anniversaryFor(currentMMDD, group.year)!.isExactToday
+                      ? 'bg-accent/20 text-accent-bright'
+                      : 'bg-accent/12 text-accent-soft'"
+                  >
+                    {{ anniversaryFor(currentMMDD, group.year)!.label }}
+                  </span>
                 </h2>
 
                 <div class="divide-y divide-white-05">

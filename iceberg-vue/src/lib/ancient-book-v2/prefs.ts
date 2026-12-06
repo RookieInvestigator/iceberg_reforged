@@ -1,4 +1,4 @@
-import { atom } from 'nanostores'
+import { atom } from '../reactiveAtom'
 import { defaultPrefs } from './layout'
 import type { TypographyPrefs } from './types'
 

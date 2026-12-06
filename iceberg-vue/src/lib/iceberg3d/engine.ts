@@ -5,31 +5,39 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js'
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js'
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js'
 import { fromTo, isTweening, killAllTweens, killTweensOf, to } from './tween'
-import type { IcebergData, IcebergItem } from '../data'
+import type { IcebergData } from '../data'
 import { NEW_MARK_WINDOW_DAYS } from '../filterStore'
 import { mulberry32, ValueNoise3D, fbm } from './prng'
 import { createGemMaterial, createIceMaterial } from './materials'
 import { pickInstance, getInstanceWorldPos, type RingData, type PickHit } from './picking'
 import { reportError } from '../report'
 import { CameraFlight, type FocusState } from './cameraFlight'
+import { DiveModeController, type DiveHud } from './diveMode'
 import { prefersReducedMotion } from '../motion'
 
 export type { FocusState } from './cameraFlight'
-
+export type { DiveHud } from './diveMode'
+export type Iceberg3DMode = 'cruise' | 'dive'
 
 export interface EngineOptions {
   container: HTMLElement
   data: IcebergData
+  mode?: Iceberg3DMode
   /** 聚焦状态变化（聚焦 / 退出聚焦），供 UI 与 URL 同步 */
   onFocusChange: (focus: FocusState | null) => void
+  /** 深潜巡航 HUD 读数变化 */
+  onDiveHud?: (hud: DiveHud) => void
   /** 首帧渲染完成（隐藏 loading） */
   onReady: () => void
   /** WebGL 不可用 / 上下文丢失 */
   onError: () => void
+  /** WebGL 上下文恢复 */
+  onContextRestored?: () => void
 }
 
 /** 冰色色调：分类色去饱和后与冰蓝混合，让宝石融入冰场氛围 */
 const ICE_TINT = { r: 0.85, g: 0.9, b: 0.95 }
+const SOFTWARE_RENDERER_RE = /SwiftShader|llvmpipe|Software|Microsoft Basic Render/i
 
 /** 聚焦追踪目标：用全局词条实例身份持续更新光环世界位置。 */
 interface FocusTarget {
@@ -47,13 +55,49 @@ function desaturate(hex: number): number {
   return (dr << 16) | (dg << 8) | db
 }
 
+function isSoftwareWebGLRenderer(renderer: THREE.WebGLRenderer): boolean {
+  try {
+    const gl = renderer.getContext()
+    const ext = gl.getExtension('WEBGL_debug_renderer_info')
+    const raw = ext
+      ? String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) || '')
+      : String(gl.getParameter(gl.RENDERER) || '')
+    return SOFTWARE_RENDERER_RE.test(raw)
+  } catch {
+    return false
+  }
+}
+
+function buildProceduralEnvMap(renderer: THREE.WebGLRenderer): THREE.WebGLRenderTarget | null {
+  try {
+    const pmrem = new THREE.PMREMGenerator(renderer)
+    const envScene = new THREE.Scene()
+    envScene.background = new THREE.Color(0x04101c)
+
+    const hemi = new THREE.HemisphereLight(0xaad6f5, 0x05111c, 1.4)
+    const warm = new THREE.DirectionalLight(0xffb36f, 1.1)
+    warm.position.set(10, 14, 8)
+    const cool = new THREE.DirectionalLight(0x7db5dc, 1.8)
+    cool.position.set(-12, 4, -10)
+    envScene.add(hemi, warm, cool)
+
+    const skyGeo = new THREE.SphereGeometry(20, 12, 8)
+    const skyMat = new THREE.MeshBasicMaterial({ color: 0x0b2c48, side: THREE.BackSide })
+    envScene.add(new THREE.Mesh(skyGeo, skyMat))
+
+    const target = pmrem.fromScene(envScene, 0.04)
+    skyGeo.dispose()
+    skyMat.dispose()
+    envScene.clear()
+    pmrem.dispose()
+    return target
+  } catch {
+    return null
+  }
+}
+
 /**
- * 3D 冰山引擎：场景构建 / 拾取 / 聚焦 / 渲染循环 / 资源清理。
- * 架构分层（对应 lib/iceberg3d/ 各模块）：
- * - materials   词条碎片 Shader 与低多边形冰材质
- * - picking     两级拾取（InstancedMesh 包围球 + 逐实例）
- * - cameraFlight  GSAP 弧线运镜 + 视锥偏移
- * - prng        种子化噪声（冰山造型/布局确定性）
+ * 3D 冰山引擎：单 WebGLRenderer 同时承载「轨道冰山（cruise）」与「深潜巡航（dive）」两种模式。
  */
 export class Iceberg3DEngine {
   /** 布局种子：固定值保证每次加载布局一致 */
@@ -72,22 +116,34 @@ export class Iceberg3DEngine {
     return this.currentFocusItemId
   }
 
+  get currentMode(): Iceberg3DMode {
+    return this.mode
+  }
+
   private container: HTMLElement
   private data: IcebergData
+  private mode: Iceberg3DMode
   private onFocusChange: (focus: FocusState | null) => void
+  private onDiveHud?: (hud: DiveHud) => void
   private onReady: () => void
   private onError: () => void
+  private onContextRestoredCb?: () => void
 
   private renderer!: THREE.WebGLRenderer
   private scene!: THREE.Scene
   private camera!: THREE.PerspectiveCamera
   private controls!: OrbitControls
   private composer!: EffectComposer
+  private envRenderTarget: THREE.WebGLRenderTarget | null = null
   private timer = new THREE.Timer()
+  private lastElapsed = 0
   private flight!: CameraFlight
+  private dive: DiveModeController | null = null
   private animationId = 0
   private renderPaused = false
   private disposed = false
+  private dirty = true
+  private introTweenActive = false
 
   private icebergGroup!: THREE.Group
   private rings: RingData[] = []
@@ -135,23 +191,34 @@ export class Iceberg3DEngine {
   constructor(options: EngineOptions) {
     this.container = options.container
     this.data = options.data
+    this.mode = options.mode ?? 'cruise'
     this.onFocusChange = options.onFocusChange
+    this.onDiveHud = options.onDiveHud
     this.onReady = options.onReady
     this.onError = options.onError
+    this.onContextRestoredCb = options.onContextRestored
+  }
+
+  private markDirty = () => {
+    this.dirty = true
   }
 
   init(): void {
-    const { width, height } = this.container.getBoundingClientRect()
+    const rect = this.container.getBoundingClientRect()
+    const width = Math.max(1, rect.width)
+    const height = Math.max(1, rect.height)
     this.coarsePointer =
       typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches
 
-    // 移动端是填充率瓶颈：关 MSAA、压低 DPR、Bloom 降分辨率，视觉差异很小但帧时间明显下降
     this.renderer = new THREE.WebGLRenderer({
       antialias: !this.coarsePointer,
       alpha: true,
       powerPreference: 'high-performance',
     })
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, this.coarsePointer ? 1.75 : 2))
+
+    const softwareRenderer = isSoftwareWebGLRenderer(this.renderer)
+    const dpr = softwareRenderer ? 1 : Math.min(window.devicePixelRatio || 1, this.coarsePointer ? 1.75 : 2)
+    this.renderer.setPixelRatio(dpr)
     this.renderer.setSize(width, height)
     this.renderer.setClearColor(0x000000, 0)
     this.renderer.outputColorSpace = THREE.SRGBColorSpace
@@ -159,10 +226,16 @@ export class Iceberg3DEngine {
     this.renderer.toneMappingExposure = 1.0
     this.container.appendChild(this.renderer.domElement)
     this.renderer.domElement.addEventListener('webglcontextlost', this.onContextLost)
+    this.renderer.domElement.addEventListener('webglcontextrestored', this.onContextRestored)
 
     this.scene = new THREE.Scene()
     this.scene.background = null
     this.scene.fog = new THREE.FogExp2(0x04101c, 0.015)
+
+    this.envRenderTarget = buildProceduralEnvMap(this.renderer)
+    if (this.envRenderTarget) {
+      this.scene.environment = this.envRenderTarget.texture
+    }
 
     this.camera = new THREE.PerspectiveCamera(45, width / height, 0.1, 200)
     this.camera.position.set(12, 7, 18)
@@ -174,31 +247,49 @@ export class Iceberg3DEngine {
     this.controls.minDistance = 2
     this.controls.enablePan = true
     this.controls.mouseButtons = { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.PAN, RIGHT: THREE.MOUSE.ROTATE }
+    this.controls.addEventListener('change', this.markDirty)
 
     this.flight = new CameraFlight(this.camera, this.controls, this.container, () => this.measureCoveredHeight())
 
     // 入场镜头：从更远的深空缓慢推近到主体，增强电影感；reduced-motion 下直接到位
-    if (!prefersReducedMotion()) {
+    if (!prefersReducedMotion() && this.mode === 'cruise') {
       const introFrom = new THREE.Vector3(18, 11, 26)
-      fromTo(this.camera.position,
+      this.introTweenActive = true
+      fromTo(
+        this.camera.position,
         { x: introFrom.x, y: introFrom.y, z: introFrom.z },
-        { x: 12, y: 7, z: 18, duration: 2.2, ease: 'power2.out' })
+        {
+          x: 12,
+          y: 7,
+          z: 18,
+          duration: 2.2,
+          ease: 'power2.out',
+          onUpdate: () => {
+            this.dirty = true
+          },
+          onComplete: () => {
+            this.introTweenActive = false
+            this.dirty = true
+          },
+        },
+      )
     }
-    // 保留色彩输出处理；加入极克制的 Bloom，让橙色聚焦环与高亮宝石有一层柔和光晕。
+
     const renderScene = new RenderPass(this.scene, this.camera)
-    // Bloom 用低分辨率渲染（移动端更低）：后处理开销与像素数成正比，视觉上仍保留柔和光晕
-    const bloomScale = this.coarsePointer ? 0.32 : 0.5
-    const bloomPass = new UnrealBloomPass(
-      new THREE.Vector2(Math.max(1, Math.floor(width * bloomScale)), Math.max(1, Math.floor(height * bloomScale))),
-      0.2,
-      0.5,
-      0.55,
-    )
     const outputPass = new OutputPass()
 
     this.composer = new EffectComposer(this.renderer)
     this.composer.addPass(renderScene)
-    this.composer.addPass(bloomPass)
+    if (!softwareRenderer) {
+      const bloomScale = this.coarsePointer ? 0.32 : 0.5
+      const bloomPass = new UnrealBloomPass(
+        new THREE.Vector2(Math.max(1, Math.floor(width * bloomScale)), Math.max(1, Math.floor(height * bloomScale))),
+        0.2,
+        0.5,
+        0.55,
+      )
+      this.composer.addPass(bloomPass)
+    }
     this.composer.addPass(outputPass)
 
     this.scene.add(new THREE.AmbientLight(0x0a2a4a, 1.0))
@@ -215,6 +306,13 @@ export class Iceberg3DEngine {
     this.buildStars()
     this.buildIceDust()
 
+    if (this.mode === 'dive') {
+      this.ensureDiveController(width, height)
+      this.controls.enabled = false
+      this.container.style.cursor = 'crosshair'
+    } else {
+      this.container.style.cursor = 'grab'
+    }
 
     this.container.addEventListener('pointerdown', this.onPointerDown)
     this.container.addEventListener('pointermove', this.onPointerMove)
@@ -225,6 +323,99 @@ export class Iceberg3DEngine {
 
     requestAnimationFrame(() => this.onReady())
     this.animate()
+  }
+
+  private ensureDiveController(width: number, height: number): DiveModeController {
+    if (!this.dive) {
+      this.dive = new DiveModeController({
+        data: this.data,
+        reducedMotion: prefersReducedMotion(),
+        envMap: this.envRenderTarget?.texture ?? null,
+        width: Math.max(1, width),
+        height: Math.max(1, height),
+        onFocusChange: (diveFocus) => {
+          if (!diveFocus) {
+            this.currentFocusItemId = null
+            this.onFocusChange(null)
+            return
+          }
+          this.currentFocusItemId = diveFocus.item.id
+          this.onFocusChange({
+            item: diveFocus.item,
+            worldPos: this.scratchWorldPos,
+            baseScale: 0.08,
+            tierColor: diveFocus.tierColor,
+          })
+        },
+        onHud: (hud) => {
+          this.onDiveHud?.(hud)
+        },
+      })
+    } else {
+      this.dive.resize(Math.max(1, width), Math.max(1, height))
+      this.dive.setReducedMotion(prefersReducedMotion())
+    }
+    return this.dive
+  }
+
+  setMode(nextMode: Iceberg3DMode): void {
+    if (this.disposed || this.mode === nextMode) return
+
+    const hadFocus = this.currentFocusItemId !== null
+    this.flight?.exit()
+    this.dive?.clearInput()
+    if (this.dive && hadFocus) {
+      this.dive.focusById(null)
+    }
+
+    this.focusTargetMesh = null
+    this.currentFocusItemId = null
+    if (this.currentFocusInstance) {
+      const prev = this.currentFocusInstance
+      this.currentFocusInstance = null
+      this.setInstanceHoverColor(prev, false)
+    }
+    this.unhighlight()
+    this.currentHoverInstance = null
+    if (this.focusRing) {
+      killTweensOf(this.ringPosObj)
+      killTweensOf(this.ringScaleObj)
+      this.ringPosAnimating = false
+      this.focusRing.visible = false
+    }
+
+    this.mode = nextMode
+    this.controls.enabled = nextMode === 'cruise'
+    this.controls.autoRotate = false
+
+    const rect = this.container.getBoundingClientRect()
+    if (nextMode === 'dive') {
+      this.ensureDiveController(rect.width, rect.height)
+      this.container.style.cursor = 'crosshair'
+    } else {
+      this.container.style.cursor = 'grab'
+      this.dirty = true
+    }
+
+    if (hadFocus) {
+      this.onFocusChange(null)
+    }
+  }
+
+  setDiveInput(patch: Partial<{ thrust: number; yaw: number; vertical: number }>): void {
+    if (!this.dive) return
+    if (patch.thrust !== undefined) this.dive.input.thrust = patch.thrust
+    if (patch.yaw !== undefined) this.dive.input.yaw = patch.yaw
+    if (patch.vertical !== undefined) this.dive.input.vertical = patch.vertical
+  }
+
+  clearDiveInput(): void {
+    this.dive?.clearInput()
+  }
+
+  openSonar(): boolean {
+    if (this.mode !== 'dive' || !this.dive) return false
+    return this.dive.openSonar()
   }
 
   // ── 场景构建 ──
@@ -266,7 +457,6 @@ export class Iceberg3DEngine {
     this.trackedGeos.push(coreGeo)
     this.sculptIceberg(coreGeo, noise)
 
-    // 冰体顶点色：上方冰蓝 → 中层深海蓝 → 下方纯黑，形成「冰面受光、水下坠入深渊」的纵深感
     const icePos = coreGeo.attributes.position
     let minY = Infinity, maxY = -Infinity
     for (let i = 0; i < icePos.count; i++) {
@@ -293,7 +483,6 @@ export class Iceberg3DEngine {
     const coreMesh = new THREE.Mesh(coreGeo, iceMaterial)
     this.icebergGroup.add(coreMesh)
 
-    // 碎冰环：随机散布在冰山周围，各自缓慢自转
     for (let i = 0; i < 24; i++) {
       const size = 0.05 + rng() * 0.12
       const chunkGeo = new THREE.OctahedronGeometry(size, 0)
@@ -339,7 +528,6 @@ export class Iceberg3DEngine {
 
     const tierOrder = this.data.tierOrder || Object.keys(this.data.tiers)
 
-    // 命中球：半径 0.5，比宝石略大，隐形专用拾取（不参与渲染）
     const hitGeo = new THREE.SphereGeometry(0.5, 8, 8)
     this.trackedGeos.push(hitGeo)
     const hitMat = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false })
@@ -392,7 +580,6 @@ export class Iceberg3DEngine {
         const catColor = categoryColors[item.category] || 0xffffff
         const brightColor = saturatedCategoryColors[item.category] || 0xffffff
         newFlags.push(isNew)
-        // 最近修改词条使用高饱和分类色作为常态底色，便于识别与发光
         colors.push(isNew ? brightColor : catColor)
         brightColors.push(brightColor)
         scales.push(baseScale)
@@ -409,20 +596,17 @@ export class Iceberg3DEngine {
         const geoIdx = i % 3
         const localIdx = geoCounts[geoIdx]
         visibleMeshes[geoIdx].setMatrixAt(localIdx, dummy.matrix)
-        // 编码：普通 0–1，最近修改 +1，Hover/Focus 由 setInstanceHoverColor 再 +2
         defaultColor.setHex(isNew ? brightColor : catColor)
         if (isNew) defaultColor.addScalar(1)
         visibleMeshes[geoIdx].setColorAt(localIdx, defaultColor)
         visibleItemIds[geoIdx][localIdx] = i
         geoCounts[geoIdx]++
 
-        // 命中球与宝石同位置、单位缩放（拾取时用等大的球体方便命中）
         dummy.scale.setScalar(1.0)
         dummy.updateMatrix()
         hiddenHitMesh.setMatrixAt(i, dummy.matrix)
       })
 
-      // 未使用槽位：缩放到 0 并归位，包围球不膨胀
       for (let gi = 0; gi < 3; gi++) {
         for (let ui = geoCounts[gi]; ui < count; ui++) {
           dummy.position.set(0, 0, 0)
@@ -439,7 +623,6 @@ export class Iceberg3DEngine {
       }
 
       orbitGroup.add(hiddenHitMesh)
-      // 关键：命中球一次性计算实例包围球 → three 原生 raycast 先做整圈剔除（两级拾取第一层）
       hiddenHitMesh.computeBoundingSphere()
 
       this.rings.push({
@@ -458,7 +641,6 @@ export class Iceberg3DEngine {
     this.scene.add(ringsGroup)
   }
 
-  /** 聚焦取景框：相机式四角括号（左上/左下/右上/右下），白色加粗薄片 */
   private buildFocusRing() {
     const group = new THREE.Group()
     const mat = new THREE.MeshBasicMaterial({
@@ -474,7 +656,6 @@ export class Iceberg3DEngine {
     const thick = 0.05
 
     const addCorner = (sx: number, sy: number) => {
-      // 外边缘对齐：横向条贴住上/下边，竖向条贴住左/右边，角部形成实心重叠
       const hGeo = new THREE.BoxGeometry(corner, thick, 0.02)
       const h = new THREE.Mesh(hGeo, mat)
       h.position.set(sx * (half - corner / 2), sy * (half - thick / 2), 0)
@@ -490,10 +671,10 @@ export class Iceberg3DEngine {
       this.trackedGeos.push(vGeo)
     }
 
-    addCorner(-1, 1)  // 左上
-    addCorner(1, 1)   // 右上
-    addCorner(-1, -1) // 左下
-    addCorner(1, -1)  // 右下
+    addCorner(-1, 1)
+    addCorner(1, 1)
+    addCorner(-1, -1)
+    addCorner(1, -1)
 
     this.focusRing = group
     this.focusRing.renderOrder = 999
@@ -502,9 +683,7 @@ export class Iceberg3DEngine {
     this.focusScene.add(this.focusRing)
   }
 
-  /** 渐变星空：在远处球壳撒冰蓝/白/少量暖橙星点，配合 CSS 渐变背景 */
   private buildStars() {
-    // 移动端粒子减少约 40%：星点本身不可交互，是纯粹的填充率开销
     const count = this.coarsePointer ? 420 : 700
     const positions = new Float32Array(count * 3)
     const colors = new Float32Array(count * 3)
@@ -519,7 +698,6 @@ export class Iceberg3DEngine {
       positions[i * 3 + 1] = r * Math.cos(phi)
       positions[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta)
 
-      // 大部分冰蓝/白，少量暖橙作为「落日余晖里的星」
       const warm = rng() < 0.08
       if (warm) color.setHex(0xffb36f)
       else color.setHex(rng() < 0.5 ? 0xbfd9f2 : 0xffffff)
@@ -548,7 +726,6 @@ export class Iceberg3DEngine {
     this.scene.add(stars)
   }
 
-  /** 冰山周围的冰尘：近距离细小粒子，缓慢旋转增加深海悬浮感 */
   private buildIceDust() {
     const count = this.coarsePointer ? 180 : 320
     const positions = new Float32Array(count * 3)
@@ -595,7 +772,7 @@ export class Iceberg3DEngine {
   // ── 拾取与高亮 ──
 
   private updateHover() {
-    if (!this.container) return
+    if (!this.container || this.mode !== 'cruise') return
     const rect = this.container.getBoundingClientRect()
     const hit = pickInstance(
       this.rings,
@@ -614,11 +791,15 @@ export class Iceberg3DEngine {
         this.unhighlight()
         this.currentHoverInstance = hit
         this.setInstanceHoverColor(hit, true)
+        this.dirty = true
       }
       this.container.style.cursor = 'crosshair'
     } else {
-      this.unhighlight()
-      this.currentHoverInstance = null
+      if (this.currentHoverInstance) {
+        this.unhighlight()
+        this.currentHoverInstance = null
+        this.dirty = true
+      }
       this.container.style.cursor = this.flight.isFocusMode ? 'pointer' : 'grab'
     }
   }
@@ -677,10 +858,10 @@ export class Iceberg3DEngine {
     this.currentFocusItemId = focus.item.id
     this.controls.autoRotate = false
     this.flight.focus(focus)
+    this.dirty = true
     this.onFocusChange(focus)
   }
 
-  /** 聚焦光环动画：位置平滑过渡 + 从 0 弹入 */
   private showFocusRing(worldPos: THREE.Vector3, baseScale: number) {
     const wasVisible = this.focusRing.visible
     const oldPos = this.focusRing.position.clone()
@@ -701,8 +882,14 @@ export class Iceberg3DEngine {
       z: worldPos.z,
       duration: wasVisible ? 0.45 : 0.01,
       ease: 'power2.out',
-      onUpdate: () => this.focusRing.position.set(this.ringPosObj.x, this.ringPosObj.y, this.ringPosObj.z),
-      onComplete: () => { this.ringPosAnimating = false },
+      onUpdate: () => {
+        this.focusRing.position.set(this.ringPosObj.x, this.ringPosObj.y, this.ringPosObj.z)
+        this.dirty = true
+      },
+      onComplete: () => {
+        this.ringPosAnimating = false
+        this.dirty = true
+      },
     })
 
     killTweensOf(this.ringScaleObj)
@@ -711,7 +898,10 @@ export class Iceberg3DEngine {
       s: targetScale,
       duration: wasVisible ? 0.35 : 0.55,
       ease: wasVisible ? 'power2.out' : 'back.out(1.4)',
-      onUpdate: () => this.focusRing.scale.setScalar(this.ringScaleObj.s),
+      onUpdate: () => {
+        this.focusRing.scale.setScalar(this.ringScaleObj.s)
+        this.dirty = true
+      },
     })
   }
 
@@ -734,17 +924,25 @@ export class Iceberg3DEngine {
       s: 0,
       duration: 0.3,
       ease: 'power2.in',
-      onUpdate: () => this.focusRing.scale.setScalar(this.ringScaleObj.s),
+      onUpdate: () => {
+        this.focusRing.scale.setScalar(this.ringScaleObj.s)
+        this.dirty = true
+      },
       onComplete: () => {
         this.focusRing.visible = false
+        this.dirty = true
       },
     })
 
+    this.dirty = true
     this.onFocusChange(null)
   }
 
-  /** URL 深链入口：按词条 id 聚焦（llm-wiki 深链思路） */
   focusById(id: string | null): boolean {
+    if (this.mode === 'dive') {
+      if (!this.dive) return false
+      return this.dive.focusById(id)
+    }
     if (!id) {
       this.exitFocus()
       return true
@@ -769,8 +967,10 @@ export class Iceberg3DEngine {
 
   private updatePointerNdc(e: PointerEvent) {
     const rect = this.container.getBoundingClientRect()
-    this.mouse.x = ((e.clientX - rect.left) / rect.width) * 2 - 1
-    this.mouse.y = -((e.clientY - rect.top) / rect.height) * 2 + 1
+    const w = Math.max(1, rect.width)
+    const h = Math.max(1, rect.height)
+    this.mouse.x = ((e.clientX - rect.left) / w) * 2 - 1
+    this.mouse.y = -((e.clientY - rect.top) / h) * 2 + 1
   }
 
   private onPointerDown = (e: PointerEvent) => {
@@ -780,8 +980,13 @@ export class Iceberg3DEngine {
     this.pointerDownPos.set(e.clientX, e.clientY)
     this.isPointerDown = true
     this.isDragging = false
+    if (this.mode === 'dive') {
+      this.dive?.cancelFlight()
+      return
+    }
     this.controls.autoRotate = false
     this.lastInteractionElapsed = this.timer.getElapsed()
+    this.dirty = true
   }
 
   private onPointerMove = (e: PointerEvent) => {
@@ -793,17 +998,23 @@ export class Iceberg3DEngine {
     ) {
       this.isDragging = true
     }
+    if (this.mode === 'dive') {
+      if (!this.coarsePointer) {
+        this.updatePointerNdc(e)
+        this.dive?.setHoverNdc(this.mouse.x, this.mouse.y)
+      }
+      return
+    }
     if (this.isDragging) {
       this.unhighlight()
       this.currentHoverInstance = null
       this.container.style.cursor = this.flight.isFocusMode ? 'pointer' : 'grab'
+      this.dirty = true
       return
     }
 
-    // 触屏没有悬停：跳过整套投影拾取（每次触摸移动都扫全量实例是纯浪费）
     if (this.coarsePointer) return
     this.updatePointerNdc(e)
-    // perf：位移阈值 4px —— 微动不触发全量拾取扫描；静止时由 20Hz 低频追踪旋转星轨
     if (this.hasPickPos && Math.abs(e.clientX - this.lastPickX) < 4 && Math.abs(e.clientY - this.lastPickY) < 4) return
     this.lastPickX = e.clientX
     this.lastPickY = e.clientY
@@ -819,6 +1030,12 @@ export class Iceberg3DEngine {
     this.isPointerDown = false
     if (this.isDragging) {
       this.isDragging = false
+      return
+    }
+    if (this.mode === 'dive') {
+      if (!this.dive?.pickAtNdc(this.mouse.x, this.mouse.y) && this.currentFocusItemId) {
+        this.dive?.focusById(null)
+      }
       return
     }
     const rect = this.container.getBoundingClientRect()
@@ -842,12 +1059,18 @@ export class Iceberg3DEngine {
     this.isPointerDown = false
     this.isDragging = false
     this.needsPick = false
-    this.unhighlight()
-    this.currentHoverInstance = null
+    if (this.mode === 'dive') {
+      this.dive?.setHoverNdc(null, null)
+      return
+    }
+    if (this.currentHoverInstance) {
+      this.unhighlight()
+      this.currentHoverInstance = null
+      this.dirty = true
+    }
     if (this.container) this.container.style.cursor = this.flight.isFocusMode ? 'pointer' : 'grab'
   }
 
-  // 系统接管手势（iOS 通知栏下拉、来电等）兜底：复位拖拽状态。
   private onPointerCancel = () => {
     this.isPointerDown = false
     this.isDragging = false
@@ -862,8 +1085,25 @@ export class Iceberg3DEngine {
     if (this.renderPaused || this.disposed) return
     this.timer.update()
     const elapsed = this.timer.getElapsed()
+    const dt = Math.max(0.001, elapsed - this.lastElapsed)
+    this.lastElapsed = elapsed
 
-    // 星轨持续旋转时，光标不动也需要低频重算最近实例，保证 Hover 与点击目标一致。
+    if (this.mode === 'dive' && this.dive) {
+      this.dive.update(dt)
+      try {
+        this.renderer.render(this.dive.scene, this.dive.camera)
+      } catch (error) {
+        this.renderPaused = true
+        reportError('iceberg3d', error, { phase: 'dive-render-loop' })
+        this.onError()
+        return
+      }
+      this.animationId = requestAnimationFrame(this.animate)
+      return
+    }
+
+    const reduced = prefersReducedMotion()
+
     if (
       this.needsPick ||
       (!this.coarsePointer && this.pointerInside && !this.isDragging && elapsed >= this.nextHoverPickElapsed)
@@ -873,9 +1113,8 @@ export class Iceberg3DEngine {
       this.updateHover()
     }
 
-    // 空闲 6s 后缓慢自动旋转；交互/聚焦立即停；reduced-motion 用户不自动旋转
     if (!this.flight.isFocusMode) {
-      if (!this.controls.autoRotate && elapsed - this.lastInteractionElapsed > 6 && !prefersReducedMotion()) {
+      if (!this.controls.autoRotate && elapsed - this.lastInteractionElapsed > 6 && !reduced) {
         this.controls.autoRotate = true
         this.controls.autoRotateSpeed = 0.4
       }
@@ -888,23 +1127,24 @@ export class Iceberg3DEngine {
       this.flight.applyFocusRoll()
     }
 
-    this.icebergGroup.rotation.y = elapsed * 0.002
-    this.icebergGroup.position.y = Math.sin(elapsed * 0.3) * 0.1
+    if (!reduced) {
+      this.icebergGroup.rotation.y = elapsed * 0.002
+      this.icebergGroup.position.y = Math.sin(elapsed * 0.3) * 0.1
 
-    for (let i = 1; i < this.icebergGroup.children.length; i++) {
-      const chunk = this.icebergGroup.children[i]
-      chunk.rotation.x += chunk.userData.rotSpeedX
-      chunk.rotation.y += chunk.userData.rotSpeedY
+      for (let i = 1; i < this.icebergGroup.children.length; i++) {
+        const chunk = this.icebergGroup.children[i]
+        chunk.rotation.x += chunk.userData.rotSpeedX
+        chunk.rotation.y += chunk.userData.rotSpeedY
+      }
+
+      const ringSpeedFactor = this.flight.isFocusMode ? 0.15 : 1
+      for (const ring of this.rings) {
+        ring.group.rotation.y += ring.group.userData.rotateSpeed * ringSpeedFactor
+      }
+      if (this.iceDust) this.iceDust.rotation.y += 0.0003 * ringSpeedFactor
+      this.dirty = true
     }
 
-    // 聚焦时轨道转速放慢，让画面稳定
-    const ringSpeedFactor = this.flight.isFocusMode ? 0.15 : 1
-    for (const ring of this.rings) {
-      ring.group.rotation.y += ring.group.userData.rotateSpeed * ringSpeedFactor
-    }
-    if (this.iceDust) this.iceDust.rotation.y += 0.0003 * ringSpeedFactor
-
-    // 聚焦光环持续追踪宝石世界坐标（GSAP 未接管时）
     const target = this.focusTargetMesh
     if (this.focusRing.visible && target) {
       if (!this.ringPosAnimating && !isTweening(this.ringPosObj)) {
@@ -920,21 +1160,29 @@ export class Iceberg3DEngine {
       }
     }
 
-    try {
-      this.composer.render()
-    } catch (error) {
-      // 渲染失败时停止循环，避免同一异常按帧率无限刷屏并持续占用主线程。
-      this.renderPaused = true
-      reportError('iceberg3d', error, { phase: 'render-loop' })
-      this.onError()
-      return
-    }
+    const activeTweens =
+      this.flight.isFlying() ||
+      this.ringPosAnimating ||
+      isTweening(this.ringPosObj) ||
+      isTweening(this.ringScaleObj) ||
+      this.introTweenActive
 
-    // 聚焦取景框单独在 Bloom 之后绘制，避免白色框也被辉光模糊
-    if (this.focusRing.visible) {
-      this.renderer.autoClear = false
-      this.renderer.render(this.focusScene, this.camera)
-      this.renderer.autoClear = true
+    if (this.dirty || activeTweens) {
+      this.dirty = false
+      try {
+        this.composer.render()
+      } catch (error) {
+        this.renderPaused = true
+        reportError('iceberg3d', error, { phase: 'render-loop' })
+        this.onError()
+        return
+      }
+
+      if (this.focusRing.visible) {
+        this.renderer.autoClear = false
+        this.renderer.render(this.focusScene, this.camera)
+        this.renderer.autoClear = true
+      }
     }
 
     this.animationId = requestAnimationFrame(this.animate)
@@ -942,11 +1190,6 @@ export class Iceberg3DEngine {
 
   // ── 生命周期 ──
 
-  /**
-   * 详情面板在纵向的遮挡高度：移动端面板从底部升起、横向占满画布，返回其高度；
-   * 桌面侧边面板高度等于画布、只在横向占位，返回 0。
-   * 直接量 DOM，面板尺寸随断点变化时聚焦构图不用跟着改常量。
-   */
   private measureCoveredHeight(): number {
     const container = this.container
     if (!container) return 0
@@ -963,33 +1206,44 @@ export class Iceberg3DEngine {
 
   private onResize = () => {
     if (this.disposed || !this.renderer) return
-    const { width, height } = this.container.getBoundingClientRect()
+    const rect = this.container.getBoundingClientRect()
+    const width = Math.max(1, rect.width)
+    const height = Math.max(1, rect.height)
     this.renderer.setSize(width, height)
-    this.composer.setSize(width, height) // Composer 尺寸必须同步
+    this.composer.setSize(width, height)
     this.camera.aspect = width / height
     this.camera.updateProjectionMatrix()
     this.flight.restoreFocusComposition()
+    this.dive?.resize(width, height)
+    this.dirty = true
   }
 
   private onContextLost = (e: Event) => {
-    e.preventDefault() // 允许浏览器尝试恢复，但先停循环并提示错误
+    e.preventDefault()
     this.renderPaused = true
     cancelAnimationFrame(this.animationId)
     this.onError()
   }
 
-  /** keep-alive：路由离开时暂停 rAF（不释放资源，回来继续用） */
+  private onContextRestored = () => {
+    if (this.disposed) return
+    this.renderPaused = false
+    this.dirty = true
+    this.onContextRestoredCb?.()
+    this.animate()
+  }
+
   pause(): void {
     if (this.disposed) return
     this.renderPaused = true
     cancelAnimationFrame(this.animationId)
   }
 
-  /** keep-alive：重新激活时恢复渲染循环 */
   resume(): void {
     if (this.disposed || !this.renderer) return
     if (this.renderPaused) {
       this.renderPaused = false
+      this.dirty = true
       this.animate()
     }
   }
@@ -999,10 +1253,12 @@ export class Iceberg3DEngine {
     this.disposed = true
     cancelAnimationFrame(this.animationId)
     this.flight?.kill()
-    // 停止全部补间（含 flight 的相机 tween）并释放 rAF 循环
+    this.dive?.dispose()
+    this.dive = null
     killAllTweens()
     this.ringPosAnimating = false
     window.removeEventListener('resize', this.onResize)
+    this.controls?.removeEventListener('change', this.markDirty)
 
     if (this.container) {
       this.container.removeEventListener('pointerdown', this.onPointerDown)
@@ -1013,11 +1269,14 @@ export class Iceberg3DEngine {
     }
     if (this.renderer?.domElement) {
       this.renderer.domElement.removeEventListener('webglcontextlost', this.onContextLost)
+      this.renderer.domElement.removeEventListener('webglcontextrestored', this.onContextRestored)
       if (this.renderer.domElement.parentElement === this.container) {
         this.container.removeChild(this.renderer.domElement)
       }
     }
 
+    this.envRenderTarget?.dispose()
+    this.envRenderTarget = null
     this.trackedMeshes.forEach((m) => m.dispose())
     this.trackedGeos.forEach((g) => g.dispose())
     this.trackedMats.forEach((m) => m.dispose())
