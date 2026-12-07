@@ -28,13 +28,16 @@
        字重纪律：只允许 400/500/700/900，见 CLAUDE.md 设计令牌 -->
   <title>中文兔子洞冰山图</title>
   <!-- CSP —— 会话令牌存 localStorage，无 CSP 时一次 XSS 即全盘失守。
-       script-src 的 sha256 哈希仅放行下方内联 JSON-LD 数据块，不放行任何可执行内联脚本；
-       另放行 Cloudflare Web Analytics 手工片段：script-src 放行静态 beacon（精确到
-       beacon.min.js 路径），connect-src 放行上报端点 cloudflareinsights.com（手工嵌入上报到
-       /cdn-cgi/rum，自动注入才走 'self'）。片段本身由 vite.config.ts 的 cf-web-analytics 插件
-       在构建期注入到 body 末尾（Vite injectTo: 'body'），dev 服务不加载。
-       注意：frame-ancestors 只能由 public/_headers 下发（<meta> 不支持该指令），改 CSP 时两处同步 -->
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-Z5q8TZYONrNqyLxSr3ur3paaNHAy1TijELePKQ4UYaQ=' https://static.cloudflareinsights.com/beacon.min.js; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob: https://count.moeyy.cn; connect-src 'self' https://*.supabase.co wss://*.supabase.co ws://localhost:* ws://127.0.0.1:* https://cloudflareinsights.com; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'">
+       script-src **只放行 'self' 与 Cloudflare Analytics 的源**，不放行任何内联脚本。
+       关于下方的 JSON-LD：`application/ld+json` 不是可执行脚本，浏览器不执行它，
+       CSP 的 script-src 不拦（实测脚本存在且可解析）。所以这里**不需要**为它写 sha256
+       —— 早先写过一个哈希，且因构建期替换 __SITE_ORIGIN__ 后内容变化而永不匹配，
+       纯属误导，已移除。
+       Cloudflare Analytics 必须按源放行、不能带路径：CSP 的 source 表达式只接受
+       scheme/host/port，写成 `https://x.com/a.js` 会被当作 host 解析而失效
+       （实测 CF 注入的 URL 带版本子路径 `/vce701823.../beacon.min.js`）。
+       注意：frame-ancestors 只能由 public/_headers 下发（<meta> 不支持），改 CSP 时两处同步 -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob: https://count.moeyy.cn; connect-src 'self' __SITE_ORIGIN__ https://*.supabase.co wss://*.supabase.co ws://localhost:* ws://127.0.0.1:* https://cloudflareinsights.com; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'">
   <!-- 结构化数据（WebSite + SearchAction）：CSP 按内容哈希放行 -->
   <script type="application/ld+json">{"@context":"https://schema.org","@type":"WebSite","name":"中文兔子洞冰山图","alternateName":"Chinese Oddities Iceberg","url":"__SITE_ORIGIN__/","description":"社区共建的中文互联网怪谈、都市传说、未解之谜与冷知识冰山图目录。","inLanguage":["zh-CN","en","ja"],"potentialAction":{"@type":"SearchAction","target":{"@type":"EntryPoint","urlTemplate":"__SITE_ORIGIN__/?q={search_term_string}"},"query-input":"required name=search_term_string"}}</script>
   <style>

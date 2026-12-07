@@ -1,3 +1,5 @@
+import fs from 'node:fs'
+import path from 'node:path'
 import type { Plugin } from 'vite'
 
 export interface SeoPluginOptions {
@@ -48,6 +50,17 @@ export function createSeoPlugins(_rootDir: string, opts: SeoPluginOptions): Plug
               .replace(/__TOTAL_ENTRIES__/g, String(opts.metaTotal))
           }
         }
+      },
+      /**
+       * public/_headers 由 Vite 在 writeBundle 阶段从 publicDir 直接复制，
+       * 不在 generateBundle 的 bundle 对象里 —— 必须在 closeBundle 里改写磁盘文件。
+       * 否则 CSP 的 connect-src 留着 __SITE_ORIGIN__，跨域取 version.json 被拦。
+       */
+      closeBundle() {
+        const file = path.resolve(_rootDir, 'dist/_headers')
+        if (!fs.existsSync(file)) return
+        const raw = fs.readFileSync(file, 'utf-8')
+        fs.writeFileSync(file, raw.replace(/__SITE_ORIGIN__/g, origin), 'utf-8')
       },
     },
   ]

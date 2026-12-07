@@ -3,6 +3,30 @@
 每个版本一条：**版本号 — 日期 — 变更要点**。日期以 git 提交为准，版本号沿用历史编号，
 早期未编号的发布按时间顺序补号。只记读者关心的结论，实现细节见提交历史。
 
+## 未发布 — 标点修复 · CSP / manifest 修复 · 副表更新
+
+### 修复
+
+- **外文撇号不再被当成引号**：`《Explication de l'arithmétique binaire》`、
+  `d'Artagnan`、`The Spider’s Web` 原样保留；判据是 `'` / `’` 两侧都是字母时视为撇号。
+  此前 ASCII `'` 被无条件当引号开关，弯撇号 `’` 走 closers 分支，都会把外文专名改坏。
+- **CSP 两处配置错误**：
+  - `script-src` 里把 Cloudflare beacon 写成带路径的 `https://static.cloudflareinsights.com/beacon.min.js`
+    —— CSP 的 source 表达式不接受路径，改为按源放行；
+  - 为不执行的 `application/ld+json` 写了 sha256 哈希，且构建期替换 `__SITE_ORIGIN__`
+    后必然失配（纯误导），移除；
+  - `connect-src` 放行站点域名，让开发环境跨域取 `version.json` 的数据更新提示可用。
+- **manifest 语法错误**：dev 下 PWA 插件不生成 manifest，SPA fallback 把 HTML 当 JSON
+  返回，浏览器报 `Manifest: Line 1, column 1, Syntax error`。在 `public/` 放静态
+  manifest 供 dev 用，生产构建由 PWA 插件覆盖；加测试守住两份一致。
+- `public/_headers` 的 `__SITE_ORIGIN__` 改在 `closeBundle` 阶段替换（此前以为
+  `generateBundle` 能覆盖，但 public 文件是 writeBundle 才复制的，占位符一直没替换）。
+
+### 数据
+
+- 副表两批更新：12 条词条正文 / 标题 / 标签、13 条署名、7 条参考链接；
+  字体子集随语料变化重跑。
+
 ## 未发布 — 暂时关闭 3D 冰山与专题
 
 - **`/3d` 与 `/features` 改为维护页**：路由保留（老书签不 404），页面显示「暂停开放」+

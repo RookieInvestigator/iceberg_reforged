@@ -54,6 +54,19 @@ describe('replaceQuotes 中文排版规范化', () => {
     expect(norm('真的!好').title).toBe('真的！好')
   })
 
+  it('外文撇号不参与引号配对（法/英文专名原样保留）', () => {
+    // 回归：ASCII ' 曾被无条件当成引号开关，把 l'arithmétique 变成 l『arithmétique』
+    expect(norm("《Explication de l'arithmétique binaire》").title).toBe(
+      "《Explication de l'arithmétique binaire》",
+    )
+    expect(norm("d'Artagnan").title).toBe("d'Artagnan")
+    expect(norm("Leibniz's calculus").title).toBe("Leibniz's calculus")
+    // 弯撇号 ’ 同理（曾被 closers 分支转成 』）
+    expect(norm('《The Spider’s Web》').title).toBe('《The Spider’s Web》')
+    // 中文引号照常归一，不受影响
+    expect(norm('他说"你好"').title).toBe('他说「你好」')
+  })
+
   it('desc 与 introText 同样生效', () => {
     const raw = {
       generatedAt: 1, tierOrder: [], tiers: {},

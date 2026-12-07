@@ -92,6 +92,26 @@ const QUOTE_PAIRS: Record<QuoteStyle, { double: [string, string]; single: [strin
  * 关键：ASCII `"` 与 `'` **既是开也是关**，必须按「切换」处理；
  * 弯引号 `“”` 与直角引号 `「」` 有方向，按方向处理。
  */
+/**
+ * 西文撇号判定：`l'arithmétique`、`d'Artagnan`、`Leibniz's`、`N'oublie` 里的 `'`
+ * 是撇号（apostrophe），不是引号。判据：紧邻两侧都是字母（含带变音符的拉丁字母）。
+ *
+ * 为什么不能只靠「成对」判断：数据里引号本身不成对（见上方注释），
+ * 而撇号在单引号场景里出现频率远高于真正的单引号引用；
+ * 把「两侧皆字母」的 `'` 一律当撇号，代价是 `他说'你好'` 这种无空格直挂写法不再被转，
+ * 但那本来就该写成「他说『你好』」—— 而误伤外文专名是**不可逆**的破坏，优先级更高。
+ */
+const LETTER_BEFORE = /[\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Greek}]$/u
+const LETTER_AFTER = /^[\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Greek}]/u
+
+function isApostrophe(s: string, i: number): boolean {
+  const ch = s[i]
+  if (ch !== "'" && ch !== '’') return false
+  const before = s.slice(0, i)
+  const after = s.slice(i + 1)
+  return LETTER_BEFORE.test(before) && LETTER_AFTER.test(after)
+}
+
 function unifyQuotes(
   s: string,
   open: string,
@@ -102,14 +122,26 @@ function unifyQuotes(
 ): string {
   let out = ''
   let inside = false
-  for (const ch of s) {
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i]
     if (ambiguous.includes(ch)) {
+      // 撇号（两侧皆字母）原样保留，不参与引号配对
+      if (isApostrophe(s, i)) {
+        out += ch
+        continue
+      }
       // ASCII 直引号：切换开/关
       out += inside ? close : open
       inside = !inside
       continue
     }
     if (openers.includes(ch)) {
+      // 撇号（两侧皆字母）原样保留：`’` 在单引号那一轮属 closers，`‘` 属 openers，
+      // 两处都要挡，否则 `The Spider’s Web` 会被当成引号。
+      if (isApostrophe(s, i)) {
+        out += ch
+        continue
+      }
       // 已在引号内又遇到开引号 → 前一个引号落单，先补关引号再开新的
       if (inside) out += close
       out += open
@@ -117,6 +149,10 @@ function unifyQuotes(
       continue
     }
     if (closers.includes(ch)) {
+      if (isApostrophe(s, i)) {
+        out += ch
+        continue
+      }
       // 不在引号内却遇到关引号 → 落单，按开引号处理
       out += inside ? close : open
       inside = !inside

@@ -10,9 +10,15 @@ import { describe, expect, it } from 'vitest'
  * —— 其余指令若只改一处，线上实际生效的策略（浏览器取交集）会与源码里那份悄悄分叉，
  * 症状是某条白名单莫名失效（例：加了 script-src 却没同步 connect-src，上报被拦但页面不报错）。
  *
- * CSP 还承载 Cloudflare Web Analytics 手工片段的白名单：
- * script-src 放行静态 beacon、connect-src 放行 cloudflareinsights.com 上报端点
- * （片段由 vite.config.ts 的 cf-web-analytics 插件在构建期注入，见第二个用例）。
+ * CSP 还承载 Cloudflare Web Analytics 片段的白名单：
+ * script-src 放行 beacon 的**源**（https://static.cloudflareinsights.com）、
+ * connect-src 放行 cloudflareinsights.com 上报端点。
+ *
+ * ⚠️ 必须按源放行，不能带路径：CSP 的 source 表达式只接受 scheme/host/port，
+ * 写成 `https://static.cloudflareinsights.com/beacon.min.js` 会被当作 host 解析而失效。
+ * 实测：CF 自动注入的 URL 带版本子路径（`/vce701823.../beacon.min.js`），
+ * 按精确路径放行会把 beacon 拦下来，控制台报
+ * "Loading the script ... violates ... script-src"。第二个用例专门守这一点。
  *
  * 测试文件位于 src/lib/ 只是因为 vitest include 限定 `src/**\/*.test.ts`；
  * 断言读取的是仓库内的构建配置文本，无任何运行期副作用。
@@ -68,13 +74,28 @@ describe('CSP 双下发点', () => {
     expect(Object.fromEntries(headers)).toEqual(Object.fromEntries(meta))
   })
 
-  it('放行 Cloudflare Web Analytics 手工片段所需的两个来源', () => {
+  it('script-src 不写内联哈希（JSON-LD 不执行，无需放行）', () => {
+    for (const csp of [readMetaCsp(), readHeadersCsp()]) {
+      const scriptSrc = parseCsp(csp).get('script-src')!
+      // application/ld+json 不是可执行脚本，浏览器不执行、CSP 不拦；
+      // 为它写 sha256 反而会因构建期替换 __SITE_ORIGIN__ 而永不匹配，纯属误导。
+      expect(scriptSrc.filter((s) => s.startsWith("'sha256-"))).toEqual([])
+    }
+  })
+
+  it('放行 Cloudflare Web Analytics 所需的来源（按源，不能带路径）', () => {
     for (const csp of [readMetaCsp(), readHeadersCsp()]) {
       const directives = parseCsp(csp)
-      expect(directives.get('script-src')).toContain('https://static.cloudflareinsights.com/beacon.min.js')
+      const scriptSrc = directives.get('script-src')!
+      expect(scriptSrc).toContain('https://static.cloudflareinsights.com')
       expect(directives.get('connect-src')).toContain('https://cloudflareinsights.com')
       // default-src 是白名单兜底，别被 beacon 放行顺手改宽
       expect(directives.get('default-src')).toEqual(["'self'"])
+      // 回归守卫：script-src 的每一项都只能是 scheme / host / 'self' / hash，
+      // 带路径的写法会被浏览器当作 host 解析而静默失效（曾把 beacon 拦住）
+      for (const src of scriptSrc) {
+        expect(src, `script-src 项不能带路径：${src}`).not.toMatch(/^https?:\/\/[^/]+\/.+/)
+      }
     }
   })
 })
