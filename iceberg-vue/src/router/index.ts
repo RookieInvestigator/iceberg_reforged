@@ -13,8 +13,9 @@ const router = createRouter({
     // 第一代主图入口保留为重定向，老书签不 404
     { path: '/home',         component: () => import('../views/HomeView.vue') },
     { path: '/handbook',     component: () => import('../views/HandbookView.vue') },
-    { path: '/features',     component: () => import('../views/FeaturesView.vue') },
-    { path: '/features/:slug', component: () => import('../views/FeatureDetailView.vue') },
+    // 专题：暂时关闭，改为维护页（原 FeaturesView / FeatureDetailView 保留，恢复时换回来）
+    { path: '/features',     component: () => import('../views/FeaturesMaintenanceView.vue') },
+    { path: '/features/:slug', component: () => import('../views/FeaturesMaintenanceView.vue') },
     // 分类聚合页：词条没有独立 URL（深链是 #id 的 hash），全站可索引正文一度只有 8 页。
     // 按 15 个分类聚合后，1461 条正文全部落在真实 URL 上（体积约等于逐条预渲染的 1/22）。
     { path: '/category/:slug',   component: () => import('../views/CategoryView.vue') },
@@ -27,8 +28,9 @@ const router = createRouter({
     // 与 3D 冰山同为沉浸式全屏画面。旧路径 /words 保留重定向，老链接不 404。
     { path: '/stars',        component: () => import('../views/WordsView.vue'), meta: { immersive: true } },
     { path: '/words',        redirect: '/stars' },
-    // 3D 冰山：冰山 + 词条星图。潜航模式已移除，旧书签 /dive 与 ?mode=dive 回到本页
-    { path: '/3d',           component: () => import('../views/Iceberg3DView.vue'), meta: { immersive: true } },
+    // 3D 冰山：暂时关闭，改为维护页（Iceberg3DView 与整个引擎保留，恢复时换回来）。
+    // 潜航模式已移除，旧书签 /dive 与 ?mode=dive 仍回到本页（现在显示维护页）。
+    { path: '/3d',           component: () => import('../views/Iceberg3DMaintenanceView.vue'), meta: { immersive: true } },
     { path: '/dive',         redirect: '/3d' },
     { path: '/:pathMatch(.*)*', component: () => import('../views/NotFoundView.vue') },
   ],

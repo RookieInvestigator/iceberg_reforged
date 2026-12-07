@@ -318,6 +318,10 @@ export default {
 	ancientNoDesc: '(No description)',
 	ancientVisitLink: 'Visit entry link →',
 	// ===== seoarch P2: features pages =====
+	maintenanceBadge: "Temporarily Unavailable",
+	maintenance3d: "The 3D iceberg is closed for maintenance right now — please check back later.",
+	maintenanceFeatures: "Features are closed for maintenance right now — please check back later.",
+	maintenanceBackHome: "Back to the Iceberg",
 	featuresTitle: 'Features',
 	featuresIntro: 'Editor-curated collections that connect entries and dive into the hidden threads of Chinese internet folklore.',
 	featuresWipBadge: 'In Development',

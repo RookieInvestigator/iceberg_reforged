@@ -60,18 +60,21 @@ export function resolveRouteSeo(path: string, params?: Record<string, unknown>):
     }
   }
   if (normPath === '/features') {
+    // 暂时关闭：维护页不收录
     return {
-      title: `专题 · ${SITE_NAME}`,
-      description: '中文兔子洞冰山图编辑精选专题，围绕主题串联散落各层的相关词条，深入梳理中文互联网怪谈与隐秘脉络。',
+      title: `专题维护中 · ${SITE_NAME}`,
+      description: '专题暂时关闭整理中，恢复后会重新开放。可先浏览冰山图与术语表。',
       canonicalPath: '/features/',
+      noindex: true,
     }
   }
   if (normPath.startsWith('/features/')) {
     const slug = String(params?.slug || normPath.slice('/features/'.length))
     return {
-      title: `专题：${slug} · ${SITE_NAME}`,
-      description: `中文兔子洞冰山图专题文章，按主题深度串联并梳理相关中文怪谈、都市传说与历史档案词条。`,
+      title: `专题维护中 · ${SITE_NAME}`,
+      description: '专题暂时关闭整理中，恢复后会重新开放。可先浏览冰山图与术语表。',
       canonicalPath: `/features/${slug}/`,
+      noindex: true,
     }
   }
   if (normPath.startsWith('/category/')) {
@@ -113,10 +116,12 @@ export function resolveRouteSeo(path: string, params?: Record<string, unknown>):
     }
   }
   if (normPath === '/3d') {
+    // 暂时关闭：维护页不应被搜索引擎收录，也不该继续宣传已下线的功能
     return {
-      title: `3D 冰山 · ${SITE_NAME}`,
-      description: `基于 WebGL 三维水下空间构建的 3D 冰山视图，自由潜航并探索分布在 9 个水深层级中的 ${TOTAL_ENTRIES} 条词条。`,
+      title: `3D 冰山维护中 · ${SITE_NAME}`,
+      description: '3D 冰山暂时关闭整理中，恢复后会重新开放。可先浏览冰山图与术语表。',
       canonicalPath: '/3d/',
+      noindex: true,
     }
   }
   if (

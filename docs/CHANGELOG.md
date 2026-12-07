@@ -3,6 +3,19 @@
 每个版本一条：**版本号 — 日期 — 变更要点**。日期以 git 提交为准，版本号沿用历史编号，
 早期未编号的发布按时间顺序补号。只记读者关心的结论，实现细节见提交历史。
 
+## 未发布 — 暂时关闭 3D 冰山与专题
+
+- **`/3d` 与 `/features` 改为维护页**：路由保留（老书签不 404），页面显示「暂停开放」+
+  说明 + 返回冰山图的入口。原 `Iceberg3DView` 与整个 3D 引擎、`FeaturesView` /
+  `FeatureDetailView` 一行未动，恢复时只需把路由的 `component` 换回去。
+- **关闭期间完全不加载 3D 代码**：维护页是独立视图（chunk 0.36KB gzip），
+  不再拉 three.js（约 126KB gzip）与 WebGL 场景。
+- **首页移除两个入口**（3D 冰山 / 专题的文字按钮）。
+- **SEO**：两页 `noindex, follow`；预渲染静态壳改为维护文案（不再对外宣传已下线功能）；
+  sitemap 移除 `/3d/`（专题本就不收录）。
+- 新增 `components/layout/MaintenanceNotice.vue` 共用维护页组件，三语文案
+  （`maintenanceBadge` / `maintenance3d` / `maintenanceFeatures` / `maintenanceBackHome`）。
+
 ## 未发布 — 3D 冰山重做（去掉潜航）
 
 ### 新增

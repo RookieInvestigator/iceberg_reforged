@@ -361,37 +361,8 @@ function featureEntries(): Array<{ slug: string; fm: Record<string, string> }> {
     .sort((a, b) => (b.fm.date || '').localeCompare(a.fm.date || ''))
 }
 
-function featuresHtml(): string {
-  const cards = featureEntries()
-    .map(
-      (f) => `<a href="${base}features/${esc(f.slug)}/" class="block rounded-lg border border-white/10 bg-white/[0.03] p-5 hover:bg-white/[0.06]">
-        <time class="text-xs text-gray-500">${esc(f.fm.date || '')}</time>
-        <h2 class="mt-1 text-base font-bold">${esc(f.fm.title || f.slug)}</h2>
-        <p class="mt-2 text-xs leading-6 text-gray-400">${esc(f.fm.description || '')}</p>
-      </a>`,
-    )
-    .join('')
-  return `<div class="max-w-3xl mx-auto px-6 py-10 text-white">
-    <h1 class="text-2xl font-black tracking-wider">专题</h1>
-    <p class="mt-3 text-sm text-gray-400">编辑精选，串联词条，深入探索中文互联网怪谈的隐秘脉络。</p>
-    <div class="mt-8 grid gap-4">${cards || '<p class="text-sm text-gray-500">暂无专题文章。</p>'}</div>
-    ${nav()}
-  </div>`
-}
-
-function featureDetailHtml(slug: string): string {
-  const entry = featureEntries().find((f) => f.slug === slug)
-  const fm = entry?.fm || {}
-  const src = featureModules[Object.keys(featureModules).find((p) => p.endsWith(`/${slug}.md`)) || '']
-  return `<div class="max-w-3xl mx-auto px-6 py-10 text-white">
-    <p><a href="${base}features/" class="text-xs text-sky-300">← 专题列表</a></p>
-    <time class="mt-6 block text-xs text-gray-500">${esc(fm.date || '')}</time>
-    <h1 class="mt-1 text-2xl font-black tracking-wider">${esc(fm.title || slug)}</h1>
-    <p class="mt-3 text-sm text-gray-400">${esc(fm.description || '')}</p>
-    <div class="mt-8 text-sm leading-7 text-gray-300 whitespace-pre-wrap">${esc(src ? stripFrontmatter(src) : '')}</div>
-    ${nav()}
-  </div>`
-}
+// 专题暂时关闭：原 featuresHtml() / featureDetailHtml() 已随维护页下线而移除。
+// 恢复专题时，从 git 历史取回这两个函数，并把 /features 分支的 maintenanceHtml 换回。
 
 /**
  * 静态壳渲染**全年档案**（按 MM-DD 分组的全部记录），而不是「今天」的记录。
@@ -466,15 +437,16 @@ function ancientBookHtml(): string {
 }
 
 /**
- * 3D 冰山静态壳：WebGL 场景无法在 Node 内渲染，输出占位说明保证
- * sitemap 承诺的 URL 对爬虫/无 JS 用户非空。客户端接管后加载完整 Three.js 场景。
+ * 维护页静态壳（3D 冰山 / 专题暂时关闭期间）。
+ * 与客户端 MaintenanceNotice 同一套文案；noindex 由 headFor 的 noindex 选项下发。
+ * 三个旧壳（threeDHtml / featuresHtml / featureDetailHtml）已随下线移除，恢复见 git 历史。
  */
-function threeDHtml(): string {
-  const total = Object.values(data.tiers).reduce((n, t) => n + (t?.length || 0), 0)
+function maintenanceHtml(title: string, message: string): string {
   return `<div class="max-w-3xl mx-auto px-6 py-10 text-white">
-    <h1 class="text-2xl font-black tracking-wider">3D 冰山</h1>
-    <p class="mt-3 text-sm leading-7 text-gray-400">Three.js 驱动的 3D 冰山场景，共 ${total} 词条：词条按层级沉入水下，语义相近的彼此靠近，可自由环绕与点击聚焦。需要启用 JavaScript 且浏览器支持 WebGL 才能进入完整场景。</p>
-    <p class="mt-4 text-sm"><a href="${base}" class="text-sky-300 hover:text-sky-200">← 返回 2D 冰山图（无需 WebGL）</a></p>
+    <p class="text-xs uppercase tracking-[0.16em] text-amber-400">暂停开放</p>
+    <h1 class="mt-3 text-2xl font-black tracking-wider">${title}</h1>
+    <p class="mt-3 text-sm leading-7 text-gray-400">${message}</p>
+    <p class="mt-4 text-sm"><a href="${base}" class="text-sky-300 hover:text-sky-200">← 返回冰山图</a></p>
     ${nav()}
   </div>`
 }
@@ -570,16 +542,18 @@ export async function prerender({ url }: { url: string }) {
     }
   }
   if (url === '/features') {
+    // 暂时关闭：静态壳也换成维护页，并从内链集合去掉尚未恢复的专题子页
     const links = new Set([...baseLinks, ...featureEntries().map((f) => `/features/${f.slug}`)])
     const canonical = canonicalUrl('/features')
     return {
-      html: featuresHtml(),
+      html: maintenanceHtml('专题', '专题暂时关闭整理中，恢复后会重新开放。可先浏览冰山图与术语表。'),
       links,
-      head: headFor('/features', `专题 · ${SITE}`, '中文兔子洞冰山图编辑精选专题，围绕主题串联散落各层的相关词条，深入梳理中文互联网怪谈与隐秘脉络。', {
+      head: headFor('/features', `专题维护中 · ${SITE}`, '专题暂时关闭整理中，恢复后会重新开放。', {
+        noindex: true,
         jsonLd: {
           '@context': 'https://schema.org',
           '@type': 'CollectionPage',
-          name: `专题 · ${SITE}`,
+          name: `专题维护中 · ${SITE}`,
           url: canonical,
           inLanguage: 'zh-CN',
           isPartOf: { '@type': 'WebSite', name: SITE, url: SITE_ORIGIN + '/' },
@@ -589,31 +563,19 @@ export async function prerender({ url }: { url: string }) {
   }
   if (url.startsWith('/features/')) {
     const slug = url.slice('/features/'.length)
-    const fm = featureEntries().find((f) => f.slug === slug)?.fm
     const canonical = canonicalUrl(url)
-    const title = `${fm?.title || '专题'} · ${SITE}`
-    const desc = fm?.description || `中文兔子洞冰山图专题「${fm?.title || slug}」：按主题深度串联并梳理相关中文怪谈、都市传说与档案词条。`
     return {
-      html: featureDetailHtml(slug),
+      html: maintenanceHtml('专题', '专题暂时关闭整理中，恢复后会重新开放。可先浏览冰山图与术语表。'),
       links: baseLinks,
-      head: headFor(url, title, desc, {
+      head: headFor(url, `专题维护中 · ${SITE}`, '专题暂时关闭整理中，恢复后会重新开放。', {
+        noindex: true,
         jsonLd: {
           '@context': 'https://schema.org',
-          '@type': 'Article',
-          headline: fm?.title || slug,
-          description: clampDesc(desc),
-          datePublished: fm?.date || undefined,
+          '@type': 'WebPage',
+          name: `专题维护中 · ${SITE}`,
           url: canonical,
           inLanguage: 'zh-CN',
           isPartOf: { '@type': 'WebSite', name: SITE, url: SITE_ORIGIN + '/' },
-          breadcrumb: {
-            '@type': 'BreadcrumbList',
-            itemListElement: [
-              { '@type': 'ListItem', position: 1, name: '冰山图', item: SITE_ORIGIN + '/' },
-              { '@type': 'ListItem', position: 2, name: '专题', item: SITE_ORIGIN + '/features/' },
-              { '@type': 'ListItem', position: 3, name: fm?.title || slug, item: canonical },
-            ],
-          },
         },
       }),
     }
@@ -746,29 +708,20 @@ export async function prerender({ url }: { url: string }) {
     }
   }
   if (url === '/3d') {
+    // 暂时关闭：静态壳换成维护页 + noindex（不再对外宣传已下线的 3D 场景）
     const canonical = canonicalUrl('/3d')
-    const desc = `基于 WebGL 三维空间构建的 3D 冰山视图：${TOTAL_ITEMS} 条中文怪谈与冷知识词条按 ${TIER_COUNT} 个层级沉入水下，语义相近的词条彼此靠近，可自由环绕、点击聚焦并查看关联脉络。`
     return {
-      html: threeDHtml(),
+      html: maintenanceHtml('3D 冰山', '3D 冰山暂时关闭整理中，恢复后会重新开放。可先浏览冰山图与术语表。'),
       links: baseLinks,
-      head: headFor('/3d', `3D 冰山 · ${SITE}`, desc, {
+      head: headFor('/3d', `3D 冰山维护中 · ${SITE}`, '3D 冰山暂时关闭整理中，恢复后会重新开放。', {
+        noindex: true,
         jsonLd: {
           '@context': 'https://schema.org',
-          '@type': 'WebApplication',
-          name: `3D 冰山 · ${SITE}`,
-          applicationCategory: 'ReferenceApplication',
-          operatingSystem: 'All',
+          '@type': 'WebPage',
+          name: `3D 冰山维护中 · ${SITE}`,
           url: canonical,
-          description: clampDesc(desc),
-          offers: { '@type': 'Offer', price: '0', priceCurrency: 'CNY' },
+          inLanguage: 'zh-CN',
           isPartOf: { '@type': 'WebSite', name: SITE, url: SITE_ORIGIN + '/' },
-          breadcrumb: {
-            '@type': 'BreadcrumbList',
-            itemListElement: [
-              { '@type': 'ListItem', position: 1, name: '冰山图', item: SITE_ORIGIN + '/' },
-              { '@type': 'ListItem', position: 2, name: '3D 冰山', item: canonical },
-            ],
-          },
         },
       }),
     }

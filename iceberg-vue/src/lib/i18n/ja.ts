@@ -320,6 +320,10 @@ export default {
 	ancientNoDesc: '（説明なし）',
 	ancientVisitLink: '項目リンクへ →',
 	// ===== seoarch P2: 特集ページ =====
+	maintenanceBadge: "一時公開停止",
+	maintenance3d: "3D 氷山は現在メンテナンス中です。しばらくしてからお越しください。",
+	maintenanceFeatures: "特集は現在メンテナンス中です。しばらくしてからお越しください。",
+	maintenanceBackHome: "氷山図に戻る",
 	featuresTitle: '特集',
 	featuresIntro: '編集部による厳選。項目をつなぎ、中国インターネット怪談の隠れた文脈を深掘りします。',
 	featuresWipBadge: '開発中',

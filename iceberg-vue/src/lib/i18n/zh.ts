@@ -318,6 +318,10 @@ export default {
 	ancientNoDesc: '（暫無描述）',
 	ancientVisitLink: '訪問詞條鏈接 →',
 	// ===== seoarch P2：专题页 =====
+	maintenanceBadge: "暂停开放",
+	maintenance3d: "3D 冰山暂时关闭整理中，稍后再来。",
+	maintenanceFeatures: "专题暂时关闭整理中，稍后再来。",
+	maintenanceBackHome: "回到冰山图",
 	featuresTitle: '专题',
 	featuresIntro: '编辑精选，串联词条，深入探索中文互联网怪谈的隐秘脉络。',
 	featuresWipBadge: '开发中',
