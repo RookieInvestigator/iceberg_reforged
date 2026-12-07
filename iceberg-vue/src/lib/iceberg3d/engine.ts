@@ -1,146 +1,124 @@
 import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
-import type { IcebergData } from '../data'
-import { NEW_MARK_WINDOW_DAYS } from '../filterStore'
-import { ValueNoise3D, fbm } from './prng'
+import {
+  buildBergAdjacency,
+  decodeBergEdges,
+  decodeBergNodes,
+  type BergGraphPayload,
+  type BergNode,
+} from './bergGraph'
+import { buildBergMesh } from './bergMesh'
+import { BERG_SHAPE, bergRadiusAt, tierAtY } from './bergShape'
 import {
   createBergUniforms,
   createIceMaterial,
-  createNodeMaterial,
-  createPingMaterial,
   createSkyMaterial,
+  createStarMaterial,
+  createThreadMaterial,
   createWaterLineMaterial,
   type BergUniforms,
 } from './materials'
 import { MAX_POST_PIXEL_RATIO, createPostChain, type PostChain } from './postfx'
-import { getNodeWorldPos, pickNode, type NodeLayer, type PickHit } from './picking'
-import { reportError } from '../report'
-import { CameraFlight, resolveFocusDistance, type FocusState } from './cameraFlight'
-import { DivePilot, type DiveHud, type DiveFocus } from './diveMode'
-import { CRUISE_BOUNDS, DIVE_BOUNDS, RIG_DAMPING, constrainCameraPosition } from './cameraConstraint'
-import {
-  ABOVE_BAND_HEIGHT,
-  ABOVE_TIER_COUNT,
-  BELOW_TIER_COUNT,
-  BERG_PEAK_Y,
-  BERG_SPIRE_RADIUS,
-  BERG_TIP_Y,
-  DIVE_BAND_HEIGHT,
-  WATER_Y,
-  bergRadiusAt,
-  clampTier,
-  depthMeters,
-  nodePosition,
-  tierAtY,
-} from './diveLayout'
-import { SONAR_RANGE, pickSonarTarget, sonarDistanceMeters, type SonarNode } from './sonar'
-import { MOTION, PALETTE, type EnvPreset } from './theme'
-import { createEnvState, deepenEnv, depthRatio, lerpEnvInto } from './env'
+import { pickNode } from './picking'
+import { CameraFlight } from './cameraFlight'
+import { CAMERA, MOTION, POST, STAR, THREAD } from './theme'
 import { createSpring, isSpringSettled, stepSpring, type SpringState } from './spring'
 import { prefersReducedMotion } from '../motion'
-
-export type { FocusState } from './cameraFlight'
-export type { DiveHud, DiveFocus } from './diveMode'
-export type Iceberg3DMode = 'cruise' | 'dive'
+import { reportError } from '../report'
 
 /**
  * ════════════════════════════════════════════════════════════════════════
- *  Iceberg3DEngine —— 对外 API 清单（界面层只依赖这里列出的东西）
+ *  BergScene —— 3D 冰山（对外 API 清单；界面层只依赖这里列出的东西）
  * ════════════════════════════════════════════════════════════════════════
  *
- * 【概念】同一座冰山，两种介质：cruise（水上环绕）与 dive（水下潜航）共用
- *   同一个 THREE.Scene / 同一台 PerspectiveCamera / 同一条后处理链；
- *   setMode() 只是让相机沿弹簧路径穿过水面线，环境由「相机相对水面的高度」连续插值。
+ * 【概念】一座冰山 + 一片词条星图。冰山是暗玻璃（容器），词条是发光的星（内容）：
+ *   - 词条的深度 = 层级；水平位置 = 语义关联（构建期力导向算好，运行时只读）；
+ *   - 聚焦一个词条 → 它的关联词条被点亮、丝线连上，其余淡出（邻域高亮）；
+ *   - 相机只做一件事：绕冰山看；聚焦时沿最短弧线靠近并让出详情面板。
  *
- * 【构造】new Iceberg3DEngine(options: EngineOptions)
- *   container: HTMLElement            画布容器（引擎自己创建并挂载 canvas）
- *   data: IcebergData                 数据（tierOrder / tiers / categoryColors）
- *   mode?: 'cruise' | 'dive'          初始模式，默认 'cruise'
- *   onFocusChange: (focus: FocusState | null) => void   聚焦/退出聚焦（UI 与 URL 同步）
- *   onDiveHud?: (hud: DiveHud) => void                  仪表读数（约 8Hz，cruise 与 dive 都上报）
- *   onReady: () => void               首帧渲染完成（隐藏 loading）
- *   onError: () => void               WebGL 不可用 / 上下文丢失 / 渲染异常
- *   onContextRestored?: () => void    WebGL 上下文恢复
- *   onModeChange?: (mode: Iceberg3DMode) => void        引擎内部触发的模式变化（预留）
+ * 【构造】new BergScene(options: BergSceneOptions)
+ *   container: HTMLElement                 画布容器（引擎自己创建并挂载 canvas）
+ *   graph: BergGraphPayload                构建期产出的词条落位（data/berg-graph.json）
+ *   colorOf: (id: string) => string        词条分类色（十六进制）
+ *   onFocusChange: (id: string | null) => void   聚焦 / 退出聚焦（UI 与 URL 同步）
+ *   onHoverChange?: (id: string | null) => void  hover 变化（UI 显示标题）
+ *   onViewChange?: (view: BergView) => void      视角读数（约 8Hz，界面做深度标尺）
+ *   onReady: () => void                    首帧渲染完成（隐藏 loading）
+ *   onError: () => void                    WebGL 不可用 / 上下文丢失 / 渲染异常
+ *   onContextRestored?: () => void         WebGL 上下文恢复
  *
  * 【方法】
  *   static supportsWebGL2(): boolean
  *   init(): void
- *   setMode(mode: Iceberg3DMode): void          不换场景，相机穿水 + 环境连续过渡
- *   focusById(id: string | null): boolean       聚焦词条（null = 退出聚焦）；两种介质都可用，
- *                                               跨介质时相机停在当前介质一侧隔水相望
- *   openSonar(): boolean                        仅 dive：锁定声呐量程内最近的水下节点
- *   setDiveInput(patch: Partial<{thrust,yaw,vertical:number}>): void
- *   clearDiveInput(): void
- *   pause(): void / resume(): void              页面隐藏 / keep-alive 失活时停渲染循环
+ *   focusById(id: string | null): boolean  聚焦词条（null = 退出聚焦）
+ *   setSearchFilter(ids: ReadonlySet<string> | null): void  搜索命中集合（null = 无搜索）
+ *   resetView(): void                      回到初始机位
+ *   pause(): void / resume(): void         页面隐藏 / keep-alive 失活时停渲染循环
  *   dispose(): void
  *
  * 【只读属性】
  *   focusedId: string | null
- *   currentMode: Iceberg3DMode
- *
- * 【类型】
- *   Iceberg3DMode = 'cruise' | 'dive'
- *   FocusState = { item: IcebergItem; worldPos: THREE.Vector3; baseScale: number; tierColor: number }
- *   DiveHud = { depthM; tierIndex; speedKn; sonarTitle; sonarDistM;
- *               underwater?; headingDeg?; lockedId?; hoverId? }
+ *   nodeCount: number
  *
  * 【界面层需要知道的行为】
- *   - 指针交互由引擎自己处理：cruise 拖拽环绕/滚轮缩放、点击或 hover 聚焦；
- *     dive 拖拽不改变视角（用 setDiveInput 操纵），点击节点同样聚焦。
- *   - 词条节点按 tier 分层：tier 0..2 在水面之上（cruise 直接可点），
- *     tier 3..7 在水面之下（dive 靠近 / 声呐锁定）。两种介质下所有词条都可聚焦。
- *   - 所有运镜都是弹簧：可打断、可连续衔接，不锁输入。
+ *   - 指针交互由引擎自己处理：拖拽环绕 / 滚轮缩放 / 点击或 hover 聚焦；
+ *   - 所有运镜都是弹簧：可打断、可连续衔接，不锁输入；
  *   - prefers-reduced-motion 下环境性持续动效全停、所有补间直落终值，
- *     但所有用户驱动的交互仍会出图。
- *   - 软件渲染（SwiftShader/llvmpipe）自动降档：DPR 锁 1、关闭 Bloom，色调保持一致。
+ *     但所有用户驱动的交互仍会出图；
+ *   - 软件渲染（SwiftShader/llvmpipe）自动降档：DPR 锁 1、关闭 Bloom。
  * ════════════════════════════════════════════════════════════════════════
  */
 
-export interface EngineOptions {
+export interface BergView {
+  /** 相机高度（世界单位，> 0 在水面之上） */
+  cameraY: number
+  /** 注视点高度 */
+  lookY: number
+  /** 相机到注视点的距离 */
+  distance: number
+  /** 注视点所在层级（0-based） */
+  tierIndex: number
+}
+
+export interface BergSceneOptions {
   container: HTMLElement
-  data: IcebergData
-  mode?: Iceberg3DMode
-  /** 聚焦状态变化（聚焦 / 退出聚焦），供 UI 与 URL 同步 */
-  onFocusChange: (focus: FocusState | null) => void
-  /** 仪表读数变化（cruise 与 dive 都上报，约 8Hz） */
-  onDiveHud?: (hud: DiveHud) => void
-  /** 首帧渲染完成（隐藏 loading） */
+  graph: BergGraphPayload
+  /** 词条 id → 分类色（十六进制）；缺省返回白色 */
+  colorOf: (id: string) => string
+  onFocusChange: (id: string | null) => void
+  onHoverChange?: (id: string | null) => void
+  onViewChange?: (view: BergView) => void
   onReady: () => void
-  /** WebGL 不可用 / 上下文丢失 */
   onError: () => void
-  /** WebGL 上下文恢复 */
   onContextRestored?: () => void
-  /** 引擎内部触发的模式变化（预留） */
-  onModeChange?: (mode: Iceberg3DMode) => void
 }
 
 const SOFTWARE_RENDERER_RE = /SwiftShader|llvmpipe|Software|Microsoft Basic Render/i
-/** 布局种子：固定值保证每次加载布局一致 */
+/** 网格种子：固定值保证每次加载同一座冰山 */
 const SEED = 20260801
 /**
- * 雾密度按世界尺度归一：theme 里的 fogDensity 按「参考世界半径 ≈ 260」写（单位 1/世界单位），
- * 本世界可航行半径是 520，直接用会把水下能见度压到 100 单位以内；这里统一乘 0.5，
- * 颜色与相对强度仍然完全来自 theme。
+ * 初始机位（柱坐标）：远到能一眼看完「水上冰峰 + 水下龙骨」全貌
+ * （冰体高 360：峰顶 +96 → 海床 −264；视场角 38° 下约需 560 的距离）。
  */
-const FOG_WORLD_SCALE = 0.5
-/** 相机穿过水面线时环境过渡的半带宽（世界单位）：水面之上 6 → 0，水面之下 6 → 1 */
-const MEDIUM_BAND = 6
-/** 潜航入口深度 */
-const DIVE_ENTRY_Y = -44
-/** 镜头「呼吸」幅度（世界单位），仅在穿水过程中存在 */
-const BREATH_AMPLITUDE = 1.1
+const HOME_RADIUS = 560
+const HOME_HEIGHT = 24
+const HOME_ANGLE = 0.92
+/** 注视点：冰体垂直中点略偏下（主体是水下的六层） */
+const HOME_LOOK_Y = -80
+/** 开场推近的起点倍率（相对初始机位） */
+const ESTABLISH_SCALE = 1.2
 /** 空闲多久后开始极慢的环绕漂移（秒） */
-const IDLE_ORBIT_DELAY = 8
+const IDLE_ORBIT_DELAY = 10
+const IDLE_ORBIT_SPEED = 0.28
 /** hover 拾取节流（秒） */
-const HOVER_PICK_INTERVAL = 1 / 20
-/** HUD 上报间隔（秒，约 8Hz） */
-const HUD_INTERVAL = 0.12
+const HOVER_PICK_INTERVAL = 1 / 24
+/** 视角读数上报间隔（秒，约 8Hz） */
+const VIEW_INTERVAL = 0.12
 /** 节点状态变化的错峰延迟范围（秒）：20–40ms */
 const STAGGER_MIN = 0.02
 const STAGGER_STEP = 0.005
-/** 磁性吸附的最大像素位移 */
-const MAGNET_MAX_PX = 6
+/** 丝线高亮最多多少个节点（shader 里是定长数组） */
+const MAX_HIGHLIGHT = 24
 
 function isSoftwareWebGLRenderer(renderer: THREE.WebGLRenderer): boolean {
   try {
@@ -155,30 +133,7 @@ function isSoftwareWebGLRenderer(renderer: THREE.WebGLRenderer): boolean {
   }
 }
 
-/** 词条节点层：数据 + 实例缓冲 + 每个节点的弹簧状态（全部预分配） */
-interface NodeLayerRuntime extends NodeLayer {
-  /** 实例属性：基准位置 */
-  posAttr: THREE.InstancedBufferAttribute
-  /** 实例属性数组：(hover, focus, dim, ripple) */
-  state: Float32Array
-  /** 实例属性：(hover, focus, dim, ripple) */
-  stateAttr: THREE.InstancedBufferAttribute
-  /** 实例属性：磁性吸附位移 */
-  pullAttr: THREE.InstancedBufferAttribute
-  /** (hover, focus, dim) 的目标值 */
-  targets: Float32Array
-  /** (hover, focus, dim) 的速度 */
-  velocities: Float32Array
-  /** 磁性吸附目标（3 个一组） */
-  pullTargets: Float32Array
-  /** 磁性吸附速度（3 个一组） */
-  pullVelocities: Float32Array
-  /** 弹簧起跑时刻（错峰）：未到点之前不推进该节点的弹簧 */
-  gate: Float32Array
-  mesh: THREE.Mesh
-}
-
-export class Iceberg3DEngine {
+export class BergScene {
   static supportsWebGL2(): boolean {
     try {
       const canvas = document.createElement('canvas')
@@ -189,22 +144,21 @@ export class Iceberg3DEngine {
   }
 
   get focusedId(): string | null {
-    return this.currentFocusItemId
+    return this.currentFocusId
   }
 
-  get currentMode(): Iceberg3DMode {
-    return this.mode
+  get nodeCount(): number {
+    return this.nodes.length
   }
 
   private container: HTMLElement
-  private data: IcebergData
-  private mode: Iceberg3DMode
-  private onFocusChange: (focus: FocusState | null) => void
-  private onDiveHud?: (hud: DiveHud) => void
+  private colorOf: (id: string) => string
+  private onFocusChange: (id: string | null) => void
+  private onHoverChange?: (id: string | null) => void
+  private onViewChange?: (view: BergView) => void
   private onReady: () => void
   private onError: () => void
   private onContextRestoredCb?: () => void
-  private onModeChangeCb?: (mode: Iceberg3DMode) => void
 
   private renderer!: THREE.WebGLRenderer
   private scene!: THREE.Scene
@@ -217,7 +171,6 @@ export class Iceberg3DEngine {
   private timer = new THREE.Timer()
   private lastElapsed = 0
   private flight!: CameraFlight
-  private pilot = new DivePilot()
   private animationId = 0
   private renderPaused = false
   private disposed = false
@@ -226,59 +179,50 @@ export class Iceberg3DEngine {
   /** 上一帧是否有动画在跑：结束后的下一帧必须再出一帧，保证终值被渲染 */
   private wasAnimating = false
 
-  // 出图快照：相机 / 节点状态 / 环相对上次出图时不同即重绘
+  // 出图快照：相机 / 节点状态相对上次出图时不同即重绘
   private lastCamPos = new THREE.Vector3()
   private lastCamQuat = new THREE.Quaternion()
   private lastCamTarget = new THREE.Vector3()
   private lastCamAspect = 0
   private lastViewOffset = { enabled: false, x: 0, y: 0 }
   private lastNodeVersion = -1
-  private lastPingVisible = false
-  private lastPingProgress = -1
   private nodeVersion = 0
 
-  // 环境：预设插值（按相机相对水面的高度）+ 深度调制（潜航）
-  private envState: EnvPreset = createEnvState()
-  private lastMedium = -1
-  private lastDepthK = -1
-  private appliedFog = ''
-  private appliedSkyTop = ''
-  private appliedSkyHorizon = ''
-  private appliedSun = ''
-  private appliedAmbient = ''
-  private fogColor = new THREE.Color()
-  private sunColor = new THREE.Color()
-  private ambientColor = new THREE.Color()
+  private nodes: BergNode[] = []
+  private indexById = new Map<string, number>()
+  private adjacency: Array<Array<{ to: number; w: number }>> = []
+  private bergMesh!: THREE.Mesh
 
-  private lookPoint = new THREE.Vector3()
-  private cruisePose = { pos: new THREE.Vector3(), target: new THREE.Vector3() }
-  private descending = false
-  private breathAmp = 0
-
-  private bergGroup!: THREE.Group
-  private bergMeshes: THREE.Mesh[] = []
-  private layers: NodeLayerRuntime[] = []
-  /** 潜航声呐候选：只有水面之下的节点 */
-  private diveSonarNodes: SonarNode[] = []
-  private itemIndex = new Map<string, { layer: NodeLayerRuntime; id: number }>()
+  // 节点实例缓冲
+  private starState!: Float32Array
+  private starStateAttr!: THREE.InstancedBufferAttribute
+  private starTargets!: Float32Array
+  private starVelocities!: Float32Array
+  private starGate!: Float32Array
+  private starMesh!: THREE.Mesh
   private nodesActive = false
 
-  private pingMesh!: THREE.Mesh
-  private pingProgress = 1
-  private pingActive = false
+  // 关联丝线
+  private threadMaterial!: THREE.ShaderMaterial
+  private threadLines!: THREE.LineSegments
+  private focusBlend: SpringState = createSpring(0)
+  private highlight = new Float32Array(MAX_HIGHLIGHT).fill(-1)
 
-  private focusLayer: NodeLayerRuntime | null = null
-  private focusId = -1
-  private focusWorldPos = new THREE.Vector3()
-  private currentFocusState: FocusState | null = null
-  private currentFocusItemId: string | null = null
-  private currentHoverLayer: NodeLayerRuntime | null = null
-  private currentHoverId = -1
-  private currentHoverItemId: string | null = null
+  private lookPoint = new THREE.Vector3()
+  private homePos = new THREE.Vector3()
+  private homeLook = new THREE.Vector3()
+
+  private focusIndex = -1
+  private currentFocusId: string | null = null
+  private hoverIndex = -1
+  private currentHoverId: string | null = null
+  /** 当前聚焦词条的邻域（自己 + 关联词条） */
+  private neighborSet = new Set<number>()
+  /** 搜索命中集合（null = 没有搜索） */
+  private searchFilter: ReadonlySet<string> | null = null
 
   private raycaster = new THREE.Raycaster()
   private mouse = new THREE.Vector2()
-  private needsPick = false
   private pointerInside = false
   private nextHoverPickElapsed = 0
   private pointerPx = new THREE.Vector2()
@@ -294,37 +238,40 @@ export class Iceberg3DEngine {
   private isPointerDown = false
   private isDragging = false
   private lastInteractionElapsed = 0
-  private hudElapsed = 0
+  private viewElapsed = 0
 
   private springScratch: SpringState = createSpring(0)
-  private scratchWorldPos = new THREE.Vector3()
   private scratchVec = new THREE.Vector3()
-  private scratchVec2 = new THREE.Vector3()
-  private scratchRight = new THREE.Vector3()
-  private scratchUp = new THREE.Vector3()
-  private scratchHeading = new THREE.Vector3()
+  private scratchColor = new THREE.Color()
 
   // 资源追踪（dispose 时统一清理）
   private trackedGeos: THREE.BufferGeometry[] = []
   private trackedMats: THREE.Material[] = []
 
-  constructor(options: EngineOptions) {
+  constructor(options: BergSceneOptions) {
     this.container = options.container
-    this.data = options.data
-    this.mode = options.mode ?? 'cruise'
+    this.colorOf = options.colorOf
     this.onFocusChange = options.onFocusChange
-    this.onDiveHud = options.onDiveHud
+    this.onHoverChange = options.onHoverChange
+    this.onViewChange = options.onViewChange
     this.onReady = options.onReady
     this.onError = options.onError
     this.onContextRestoredCb = options.onContextRestored
-    this.onModeChangeCb = options.onModeChange
+
+    this.nodes = decodeBergNodes(options.graph)
+    const edges = decodeBergEdges(options.graph, this.nodes.length)
+    this.adjacency = buildBergAdjacency(edges, this.nodes.length)
+    this.nodes.forEach((nd, i) => this.indexById.set(nd.id, i))
+    this.edges = edges
   }
+
+  private edges: ReturnType<typeof decodeBergEdges>
 
   private markDirty = () => {
     this.dirty = true
   }
 
-  /** 相机 / 节点 / 脉冲相对上次出图是否有变化（用户驱动的任何变化都靠它触发一次渲染） */
+  /** 相机 / 节点相对上次出图是否有变化（用户驱动的任何变化都靠它触发一次渲染） */
   private detectVisualChange(): void {
     const view = this.camera.view
     const viewEnabled = !!view && view.enabled
@@ -338,9 +285,7 @@ export class Iceberg3DEngine {
       this.lastViewOffset.enabled !== viewEnabled ||
       this.lastViewOffset.x !== offsetX ||
       this.lastViewOffset.y !== offsetY ||
-      this.lastNodeVersion !== this.nodeVersion ||
-      this.lastPingVisible !== this.pingMesh.visible ||
-      this.lastPingProgress !== this.pingProgress
+      this.lastNodeVersion !== this.nodeVersion
     ) {
       this.dirty = true
     }
@@ -357,8 +302,6 @@ export class Iceberg3DEngine {
     this.lastViewOffset.x = view && view.enabled ? view.offsetX : 0
     this.lastViewOffset.y = view && view.enabled ? view.offsetY : 0
     this.lastNodeVersion = this.nodeVersion
-    this.lastPingVisible = this.pingMesh.visible
-    this.lastPingProgress = this.pingProgress
   }
 
   // ── 初始化 ──
@@ -392,27 +335,28 @@ export class Iceberg3DEngine {
     this.renderer.setClearColor(0x000000, 1)
     this.renderer.outputColorSpace = THREE.SRGBColorSpace
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping
-    this.renderer.toneMappingExposure = 1.0
+    this.renderer.toneMappingExposure = POST.exposure
     this.container.appendChild(this.renderer.domElement)
     this.renderer.domElement.addEventListener('webglcontextlost', this.onContextLost)
     this.renderer.domElement.addEventListener('webglcontextrestored', this.onContextRestored)
 
     this.scene = new THREE.Scene()
-    this.scene.background = null
-    this.scene.fog = new THREE.FogExp2(0x000000, 0.001)
 
-    this.camera = new THREE.PerspectiveCamera(45, width / height, 1, 2600)
-    this.camera.position.set(120, 80, 190)
+    this.camera = new THREE.PerspectiveCamera(CAMERA.fov, width / height, CAMERA.near, CAMERA.far)
+    this.homePos.set(Math.cos(HOME_ANGLE) * HOME_RADIUS, HOME_HEIGHT, Math.sin(HOME_ANGLE) * HOME_RADIUS)
+    this.homeLook.set(0, HOME_LOOK_Y, 0)
+    this.camera.position.copy(this.homePos)
 
     this.controls = new OrbitControls(this.camera, this.renderer.domElement)
     this.controls.enableDamping = true
-    // 与潜航同一条指数阻尼曲线（换算成 OrbitControls 的每帧系数）：松手后动量平滑衰减
-    this.controls.dampingFactor = 1 - Math.exp(-RIG_DAMPING / 60)
-    this.controls.maxDistance = 560
-    this.controls.minDistance = 44
-    this.controls.enablePan = true
-    this.controls.mouseButtons = { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.PAN, RIGHT: THREE.MOUSE.ROTATE }
-    this.controls.target.set(0, 40, 0)
+    this.controls.dampingFactor = 0.08
+    this.controls.maxDistance = CAMERA.maxDistance
+    this.controls.minDistance = CAMERA.minDistance
+    this.controls.enablePan = false
+    // 竖直方向留一点余量：能看到水下的龙骨，但不会钻到冰体正下方
+    this.controls.minPolarAngle = 0.32
+    this.controls.maxPolarAngle = Math.PI * 0.62
+    this.controls.target.copy(this.homeLook)
     this.controls.addEventListener('change', this.markDirty)
 
     this.flight = new CameraFlight(
@@ -425,9 +369,8 @@ export class Iceberg3DEngine {
     this.buildSky()
     this.buildBerg()
     this.buildWaterLine()
-    this.buildDepthScale()
-    this.buildNodes()
-    this.buildPing()
+    this.buildStars()
+    this.buildThreads()
 
     this.post = createPostChain({
       renderer: this.renderer,
@@ -437,35 +380,24 @@ export class Iceberg3DEngine {
       height,
       pixelRatio: this.softwareRenderer ? 1 : Math.min(dpr, MAX_POST_PIXEL_RATIO),
       bloom: !this.softwareRenderer,
+      bloomStrength: POST.bloomStrength,
+      bloomRadius: POST.bloomRadius,
+      bloomThreshold: POST.bloomThreshold,
     })
     this.updatePixelMetrics(height)
 
-    // 初始位姿：dive 直接落在浅水；cruise 走 establish 分镜（缓慢推近 + 极轻微视差）
-    this.cruisePose.pos.copy(this.camera.position)
-    this.cruisePose.target.copy(this.controls.target)
-    this.lookPoint.copy(this.controls.target)
-    if (this.mode === 'dive') {
-      this.pilot.setPose(this.diveEntryPose(this.scratchVec), this.scratchVec2.set(0, -48, 0))
-      this.applyPilotPose()
+    // 开场分镜：从更远处缓慢推近，同时角度弹簧带一点视差
+    this.lookPoint.copy(this.homeLook)
+    this.flight.snapTo(this.homePos, this.homeLook)
+    if (!prefersReducedMotion()) {
+      this.scratchVec.copy(this.homePos).multiplyScalar(ESTABLISH_SCALE)
+      this.scratchVec.y += 22
+      this.flight.snapTo(this.scratchVec, this.homeLook)
+      this.flight.flyTo(this.homePos, this.homeLook, { cfg: MOTION.springEstablish })
+      this.flight.setParallax(-0.08)
       this.controls.enabled = false
-      this.container.style.cursor = 'crosshair'
-    } else {
-      this.container.style.cursor = 'grab'
-      this.flight.snapTo(this.camera.position, this.controls.target)
-      if (!prefersReducedMotion()) {
-        // establish：从更远处缓慢推近，同时角度弹簧带一点视差
-        this.scratchVec.set(180, 128, 300)
-        this.flight.snapTo(this.scratchVec, this.controls.target)
-        this.flight.flyTo(this.cruisePose.pos, this.cruisePose.target, {
-          cfg: MOTION.springEstablish,
-          bounds: CRUISE_BOUNDS,
-        })
-        this.flight.setParallax(-0.07)
-        this.controls.enabled = false
-      }
     }
-
-    this.applyEnvFromCamera(true)
+    this.container.style.cursor = 'grab'
 
     this.container.addEventListener('pointerdown', this.onPointerDown, { capture: true })
     this.container.addEventListener('pointermove', this.onPointerMove)
@@ -480,7 +412,7 @@ export class Iceberg3DEngine {
   // ── 场景构建（全部进同一个 scene） ──
 
   private buildSky(): void {
-    const geo = new THREE.SphereGeometry(2200, 32, 16)
+    const geo = new THREE.SphereGeometry(2000, 32, 16)
     const mat = createSkyMaterial(this.uniforms)
     const sky = new THREE.Mesh(geo, mat)
     sky.frustumCulled = false
@@ -491,131 +423,25 @@ export class Iceberg3DEngine {
   }
 
   /**
-   * 冰山：建筑感多面体（低多边形 + 平面着色 + 干净切面）。
-   * 水下躯干（倒悬锥 + 水线处的冰架顶盖）与水上冰峰共用同一材质、同一单色阶顶点色。
-   * 环与环之间交错半格 → 三角格是「结构线」而不是四边形的对角线，棱线干净。
+   * 冰山：一整块连续的不规则多面体（低多边形 + 平面着色 + 特征棱发丝线）。
+   * 水下龙骨与水上冰峰共用同一个网格、同一个材质；顶点由 bergMesh 按 bergShape
+   * 的解析形体生成，棱线只画在相邻面夹角超过阈值的特征棱上。
    */
   private buildBerg(): void {
-    this.bergGroup = new THREE.Group()
     const iceMaterial = createIceMaterial(this.uniforms)
     this.trackedMats.push(iceMaterial)
 
-    const noise = new ValueNoise3D(SEED ^ 0x1ce)
-    const cIce = new THREE.Color(PALETTE.ice)
-    const cShade = new THREE.Color(PALETTE.iceShade)
-    const cDeep = new THREE.Color(PALETTE.iceDeep)
-    const tmp = new THREE.Color()
+    const data = buildBergMesh(SEED)
+    const geo = new THREE.BufferGeometry()
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(data.positions, 3))
+    geo.setAttribute('aBary', new THREE.Float32BufferAttribute(data.bary, 3))
+    geo.setAttribute('aEdge', new THREE.Float32BufferAttribute(data.edges, 3))
+    geo.computeBoundingSphere()
+    this.trackedGeos.push(geo)
 
-    const colorAt = (y: number): THREE.Color => {
-      if (y > WATER_Y) return tmp.copy(cShade).lerp(cIce, Math.min(1, y / BERG_PEAK_Y))
-      const k = Math.min(1, Math.max(0, -y / -BERG_TIP_Y))
-      return tmp.copy(cShade).lerp(cDeep, k)
-    }
-
-    const buildFaceted = (
-      rows: number,
-      radial: number,
-      yFrom: number,
-      yTo: number,
-      radiusAt: (y: number) => number,
-      noiseAmp: number,
-      noiseFreq: number,
-      capTop: boolean,
-    ): THREE.BufferGeometry => {
-      const ringVerts = (rows + 1) * radial
-      const px = new Float32Array(ringVerts * 3)
-      for (let r = 0; r <= rows; r++) {
-        const y = yFrom + ((yTo - yFrom) * r) / rows
-        const base = radiusAt(y)
-        const offset = (r % 2) * 0.5
-        for (let s = 0; s < radial; s++) {
-          const a = ((s + offset) / radial) * Math.PI * 2
-          const x = Math.cos(a) * base
-          const z = Math.sin(a) * base
-          const n = 1 + fbm(noise, x * noiseFreq, y * noiseFreq * 1.4, z * noiseFreq, 2) * noiseAmp
-          const i = (r * radial + s) * 3
-          px[i] = x * n
-          px[i + 1] = y + fbm(noise, z * noiseFreq, x * noiseFreq, y * noiseFreq, 2) * noiseAmp * 5
-          px[i + 2] = z * n
-        }
-      }
-
-      const positions: number[] = []
-      const colors: number[] = []
-      const bary: number[] = []
-      const pushTri = (ia: number, ib: number, ic: number) => {
-        positions.push(px[ia], px[ia + 1], px[ia + 2], px[ib], px[ib + 1], px[ib + 2], px[ic], px[ic + 1], px[ic + 2])
-        bary.push(1, 0, 0, 0, 1, 0, 0, 0, 1)
-        // 每个切面一个颜色（取面心高度）：切面干净，不做逐顶点渐变
-        colorAt((px[ia + 1] + px[ib + 1] + px[ic + 1]) / 3)
-        for (let k = 0; k < 3; k++) colors.push(tmp.r, tmp.g, tmp.b)
-      }
-
-      for (let r = 0; r < rows; r++) {
-        for (let s = 0; s < radial; s++) {
-          const s1 = (s + 1) % radial
-          const a = (r * radial + s) * 3
-          const b = (r * radial + s1) * 3
-          const c = ((r + 1) * radial + s) * 3
-          const d = ((r + 1) * radial + s1) * 3
-          pushTri(a, b, c)
-          pushTri(c, b, d)
-        }
-      }
-
-      if (capTop) {
-        // 顶盖：把水线处的躯干封口（从水面上看是水面之下宽阔的冰架）
-        for (let s = 0; s < radial; s++) {
-          const s1 = (s + 1) % radial
-          const a = s * 3
-          const b = s1 * 3
-          positions.push(0, yFrom, 0, px[b], px[b + 1], px[b + 2], px[a], px[a + 1], px[a + 2])
-          bary.push(1, 0, 0, 0, 1, 0, 0, 0, 1)
-          colorAt(yFrom)
-          for (let k = 0; k < 3; k++) colors.push(tmp.r, tmp.g, tmp.b)
-        }
-      }
-
-      const geo = new THREE.BufferGeometry()
-      geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
-      geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3))
-      geo.setAttribute('aBary', new THREE.Float32BufferAttribute(bary, 3))
-      return geo
-    }
-
-    // 水下躯干：从冰架（y=-2）一路收尖到海床
-    const trunkGeo = buildFaceted(
-      13,
-      14,
-      -2,
-      BERG_TIP_Y,
-      (y) => Math.max(0.5, bergRadiusAt(y)),
-      0.1,
-      0.011,
-      true,
-    )
-    this.trackedGeos.push(trunkGeo)
-    const trunk = new THREE.Mesh(trunkGeo, iceMaterial)
-    this.bergMeshes.push(trunk)
-    this.bergGroup.add(trunk)
-
-    // 水上冰峰：从水面之下一点点起势，收尖到峰顶
-    const spireGeo = buildFaceted(
-      8,
-      11,
-      -6,
-      BERG_PEAK_Y,
-      (y) => (y > WATER_Y ? bergRadiusAt(y) : BERG_SPIRE_RADIUS * 1.02),
-      0.12,
-      0.028,
-      false,
-    )
-    this.trackedGeos.push(spireGeo)
-    const spire = new THREE.Mesh(spireGeo, iceMaterial)
-    this.bergMeshes.push(spire)
-    this.bergGroup.add(spire)
-
-    this.scene.add(this.bergGroup)
+    this.bergMesh = new THREE.Mesh(geo, iceMaterial)
+    this.bergMesh.frustumCulled = false
+    this.scene.add(this.bergMesh)
   }
 
   /** 水面 = 一条发丝线：覆盖全屏的三角形，按像素解析求地平线（1px 等效） */
@@ -631,449 +457,122 @@ export class Iceberg3DEngine {
     this.scene.add(line)
   }
 
-  /** 垂直刻度：每个 tier 带边界一圈发丝线（单色、极淡），深度只靠它 + 雾 + 亮度表达 */
-  private buildDepthScale(): void {
-    const SEGMENTS = 96
-    const positions: number[] = []
-    const addRing = (y: number, shell: number) => {
-      const radius = bergRadiusAt(y) + shell
-      for (let s = 0; s < SEGMENTS; s++) {
-        const a0 = (s / SEGMENTS) * Math.PI * 2
-        const a1 = ((s + 1) / SEGMENTS) * Math.PI * 2
-        positions.push(
-          Math.cos(a0) * radius, y, Math.sin(a0) * radius,
-          Math.cos(a1) * radius, y, Math.sin(a1) * radius,
-        )
-      }
+  /** 词条光点：单个实例化网格（屏幕空间恒定大小，按分类着色） */
+  private buildStars(): void {
+    const count = this.nodes.length
+    const starMaterial = createStarMaterial(this.uniforms)
+    this.trackedMats.push(starMaterial)
+
+    const positions = new Float32Array(count * 3)
+    const colors = new Float32Array(count * 3)
+    const sizes = new Float32Array(count)
+    this.starState = new Float32Array(count * 4)
+    this.starTargets = new Float32Array(count * 3)
+    this.starVelocities = new Float32Array(count * 3)
+    this.starGate = new Float32Array(count)
+
+    for (let i = 0; i < count; i++) {
+      const nd = this.nodes[i]
+      positions[i * 3] = nd.x
+      positions[i * 3 + 1] = nd.y
+      positions[i * 3 + 2] = nd.z
+      sizes[i] = nd.w
+      this.scratchColor.set(this.colorOf(nd.id))
+      colors[i * 3] = this.scratchColor.r
+      colors[i * 3 + 1] = this.scratchColor.g
+      colors[i * 3 + 2] = this.scratchColor.b
     }
-    for (let i = 1; i <= ABOVE_TIER_COUNT; i++) addRing(i * ABOVE_BAND_HEIGHT, 24)
-    for (let i = 1; i < BELOW_TIER_COUNT; i++) addRing(-i * DIVE_BAND_HEIGHT, 44)
+
+    const geo = new THREE.InstancedBufferGeometry()
+    geo.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0], 3))
+    geo.setIndex([0, 1, 2, 0, 2, 3])
+    geo.setAttribute('aPos', new THREE.InstancedBufferAttribute(positions, 3))
+    geo.setAttribute('aColor', new THREE.InstancedBufferAttribute(colors, 3))
+    geo.setAttribute('aSize', new THREE.InstancedBufferAttribute(sizes, 1))
+    this.starStateAttr = new THREE.InstancedBufferAttribute(this.starState, 4)
+    this.starStateAttr.setUsage(THREE.DynamicDrawUsage)
+    geo.setAttribute('aState', this.starStateAttr)
+    geo.instanceCount = count
+    this.trackedGeos.push(geo)
+
+    this.starMesh = new THREE.Mesh(geo, starMaterial)
+    this.starMesh.frustumCulled = false
+    this.starMesh.renderOrder = 10
+    this.scene.add(this.starMesh)
+  }
+
+  /** 关联丝线：全部边一次 draw call；邻域高亮在 GPU 上按序号判定 */
+  private buildThreads(): void {
+    const edgeCount = this.edges.length
+    const positions = new Float32Array(edgeCount * 6)
+    const self = new Float32Array(edgeCount * 2)
+    const other = new Float32Array(edgeCount * 2)
+    const weight = new Float32Array(edgeCount * 2)
+
+    let maxW = 1
+    for (let i = 0; i < edgeCount; i++) if (this.edges[i].w > maxW) maxW = this.edges[i].w
+
+    for (let i = 0; i < edgeCount; i++) {
+      const e = this.edges[i]
+      const a = this.nodes[e.a]
+      const b = this.nodes[e.b]
+      const o = i * 6
+      positions[o] = a.x
+      positions[o + 1] = a.y
+      positions[o + 2] = a.z
+      positions[o + 3] = b.x
+      positions[o + 4] = b.y
+      positions[o + 5] = b.z
+      const w = Math.min(1, e.w / maxW)
+      self[i * 2] = e.a
+      other[i * 2] = e.b
+      weight[i * 2] = w
+      self[i * 2 + 1] = e.b
+      other[i * 2 + 1] = e.a
+      weight[i * 2 + 1] = w
+    }
 
     const geo = new THREE.BufferGeometry()
-    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
-    const mat = new THREE.LineBasicMaterial({
-      color: new THREE.Color(PALETTE.ink),
-      transparent: true,
-      opacity: 0.14,
-      depthWrite: false,
-      fog: true,
-    })
-    const rings = new THREE.LineSegments(geo, mat)
-    rings.frustumCulled = false
-    rings.renderOrder = 2
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3))
+    geo.setAttribute('aSelf', new THREE.BufferAttribute(self, 1))
+    geo.setAttribute('aOther', new THREE.BufferAttribute(other, 1))
+    geo.setAttribute('aWeight', new THREE.BufferAttribute(weight, 1))
     this.trackedGeos.push(geo)
-    this.trackedMats.push(mat)
-    this.scene.add(rings)
+
+    this.threadMaterial = createThreadMaterial(this.uniforms)
+    this.threadMaterial.uniforms.uWebAlpha.value = THREAD.webAlpha
+    this.threadMaterial.uniforms.uFocusAlpha.value = THREAD.focusAlpha
+    this.threadMaterial.uniforms.uHighlight.value = this.highlight
+    this.trackedMats.push(this.threadMaterial)
+
+    this.threadLines = new THREE.LineSegments(geo, this.threadMaterial)
+    this.threadLines.frustumCulled = false
+    this.threadLines.renderOrder = 8
+    this.scene.add(this.threadLines)
   }
 
-  /** 词条节点：每层一个实例化网格（屏幕空间圆点 + hover 扩散环 + 聚焦环） */
-  private buildNodes(): void {
-    const nodeMaterial = createNodeMaterial(this.uniforms)
-    this.trackedMats.push(nodeMaterial)
-
-    const categoryColors: Record<string, number> = {}
-    if (this.data.categoryColors) {
-      for (const [cat, hex] of Object.entries(this.data.categoryColors)) {
-        categoryColors[cat] = parseInt(hex.replace('#', ''), 16) || 0xffffff
-      }
-    }
-
-    const tierOrder = this.data.tierOrder || Object.keys(this.data.tiers)
-    const newCutoff = Date.now() / 1000 - NEW_MARK_WINDOW_DAYS * 24 * 60 * 60
-
-    tierOrder.forEach((tierName, ti) => {
-      const items = this.data.tiers[tierName] || []
-      const count = items.length
-      if (count === 0) return
-      const tierIndex = clampTier(ti)
-
-      const positions = new Float32Array(count * 3)
-      const pulls = new Float32Array(count * 3)
-      const state = new Float32Array(count * 4)
-      const sizes = new Float32Array(count)
-      const baseScales: number[] = []
-      const newFlags: boolean[] = []
-
-      items.forEach((item, i) => {
-        const p = nodePosition(item.id, tierIndex)
-        const isNew = (item.modifiedAt || 0) >= newCutoff
-        positions[i * 3] = p.x
-        positions[i * 3 + 1] = p.y
-        positions[i * 3 + 2] = p.z
-        sizes[i] = isNew ? 1.3 : 1
-        baseScales.push(p.scale)
-        newFlags.push(isNew)
-
-        if (p.y < WATER_Y - 4) {
-          // 声呐只认水面之下的节点
-          this.diveSonarNodes.push({ id: item.id, title: item.title, x: p.x, y: p.y, z: p.z })
-        }
-      })
-
-      const geo = new THREE.InstancedBufferGeometry()
-      geo.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0], 3))
-      geo.setIndex([0, 1, 2, 0, 2, 3])
-      const posAttr = new THREE.InstancedBufferAttribute(positions, 3)
-      const stateAttr = new THREE.InstancedBufferAttribute(state, 4)
-      const pullAttr = new THREE.InstancedBufferAttribute(pulls, 3)
-      stateAttr.setUsage(THREE.DynamicDrawUsage)
-      pullAttr.setUsage(THREE.DynamicDrawUsage)
-      geo.setAttribute('aPos', posAttr)
-      geo.setAttribute('aState', stateAttr)
-      geo.setAttribute('aPull', pullAttr)
-      geo.setAttribute('aSize', new THREE.InstancedBufferAttribute(sizes, 1))
-      geo.instanceCount = count
-      this.trackedGeos.push(geo)
-
-      const mesh = new THREE.Mesh(geo, nodeMaterial)
-      mesh.frustumCulled = false
-      mesh.renderOrder = 10
-
-      const group = new THREE.Group()
-      group.add(mesh)
-      this.bergGroup.add(group)
-
-      const layer: NodeLayerRuntime = {
-        items,
-        group,
-        positions,
-        pulls,
-        baseScales,
-        newFlags,
-        tierIndex,
-        posAttr,
-        state,
-        stateAttr,
-        pullAttr,
-        targets: new Float32Array(count * 3),
-        velocities: new Float32Array(count * 3),
-        pullTargets: new Float32Array(count * 3),
-        pullVelocities: new Float32Array(count * 3),
-        gate: new Float32Array(count),
-        mesh,
-      }
-      this.layers.push(layer)
-      for (let i = 0; i < items.length; i++) {
-        this.itemIndex.set(items[i].id, { layer, id: i })
-      }
-    })
-  }
-
-  /** 声呐脉冲：单个屏幕空间细环（只在锁定目标时出现） */
-  private buildPing(): void {
-    const geo = new THREE.PlaneGeometry(2, 2)
-    const mat = createPingMaterial(this.uniforms)
-    this.pingMesh = new THREE.Mesh(geo, mat)
-    this.pingMesh.frustumCulled = false
-    this.pingMesh.renderOrder = 20
-    this.pingMesh.visible = false
-    this.trackedGeos.push(geo)
-    this.trackedMats.push(mat)
-    this.scene.add(this.pingMesh)
-  }
-
-  /** 像素度量：节点圆点 / 环 / 水面线都按 CSS 像素取尺寸 */
+  /** 像素度量：光点 / 水面线都按 CSS 像素取尺寸 */
   private updatePixelMetrics(height: number): void {
     const tanHalf = Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2))
     this.uniforms.uPixelScale.value = (2 * tanHalf) / Math.max(1, height)
     this.uniforms.uLinePx.value = Math.max(1, this.renderer.getPixelRatio())
   }
 
-  // ── 环境 ──
-
-  /** 相机相对水面的高度 → 介质比例（0 水上 / 1 水下），穿水时连续变化 */
-  private mediumRatio(): number {
-    const y = this.camera.position.y
-    return Math.min(1, Math.max(0, (WATER_Y + MEDIUM_BAND - y) / (MEDIUM_BAND * 2)))
-  }
-
-  /** 环境 = 介质插值（预设）+ 深度调制（越深越暗）；只在真的变了才重算 */
-  private applyEnvFromCamera(force = false): void {
-    const medium = this.mediumRatio()
-    const depthK = depthRatio(this.camera.position.y)
-    if (
-      !force &&
-      Math.abs(medium - this.lastMedium) < 0.002 &&
-      Math.abs(depthK - this.lastDepthK) < 0.002
-    ) {
-      return
-    }
-    this.lastMedium = medium
-    this.lastDepthK = depthK
-    lerpEnvInto(medium, this.envState)
-    if (medium > 0) deepenEnv(this.envState, depthK, this.envState)
-    this.applyEnv(this.envState)
-  }
-
-  /** 把 env 预设写进雾 / 天空 / 光照 / 后处理（颜色字符串只在变化时解析） */
-  private applyEnv(env: EnvPreset): void {
-    if (env.fogColor !== this.appliedFog) {
-      this.fogColor.set(env.fogColor)
-      this.appliedFog = env.fogColor
-    }
-    if (env.sunColor !== this.appliedSun) {
-      this.sunColor.set(env.sunColor)
-      this.appliedSun = env.sunColor
-    }
-    if (env.ambientColor !== this.appliedAmbient) {
-      this.ambientColor.set(env.ambientColor)
-      this.appliedAmbient = env.ambientColor
-    }
-    if (env.skyTop !== this.appliedSkyTop) {
-      this.uniforms.uSkyTop.value.set(env.skyTop)
-      this.appliedSkyTop = env.skyTop
-    }
-    if (env.skyHorizon !== this.appliedSkyHorizon) {
-      this.uniforms.uSkyHorizon.value.set(env.skyHorizon)
-      this.appliedSkyHorizon = env.skyHorizon
-    }
-
-    const u = this.uniforms
-    const fog = this.scene.fog as THREE.FogExp2
-    fog.color.copy(this.fogColor)
-    fog.density = env.fogDensity * FOG_WORLD_SCALE
-    u.uFogColorSky.value.copy(this.fogColor)
-    u.uUnderwater.value = env.underwater
-    u.uSunColor.value.copy(this.sunColor).multiplyScalar(env.sunIntensity)
-    u.uAmbient.value.copy(this.ambientColor).multiplyScalar(env.ambientIntensity)
-
-    this.post.setGrade(env.bloomStrength, env.vignette, env.grain, env.exposure)
-    this.renderer.toneMappingExposure = env.exposure
-    // 环境是画面的一部分：任何一次环境写入都要出图
-    this.dirty = true
-  }
-
-  // ── 模式切换（同一台相机穿水 + 环境连续插值） ──
-
-  /** 潜航入口位姿：沿当前方位角下潜到浅水，正对冰体 */
-  private diveEntryPose(out: THREE.Vector3): THREE.Vector3 {
-    const angle = Math.atan2(this.camera.position.z, this.camera.position.x)
-    const y = DIVE_ENTRY_Y
-    const r = bergRadiusAt(y) + 112
-    out.set(Math.cos(angle) * r, y, Math.sin(angle) * r)
-    constrainCameraPosition(out, DIVE_BOUNDS)
-    return out
-  }
-
-  setMode(nextMode: Iceberg3DMode): void {
-    if (this.disposed || this.mode === nextMode) return
-
-    const hadFocus = this.currentFocusItemId !== null
-    this.clearFocusState()
-    // 丢弃聚焦构图偏移：模式切换后镜头要重新走一遍分镜
-    this.flight.kill()
-
-    if (this.mode === 'cruise') {
-      this.cruisePose.pos.copy(this.camera.position)
-      this.cruisePose.target.copy(this.lookPoint)
-    }
-
-    this.mode = nextMode
-    this.controls.enabled = false
-    this.controls.autoRotate = false
-    this.descending = true
-    this.breathAmp = prefersReducedMotion() ? 0 : 1
-
-    if (nextMode === 'dive') {
-      this.diveEntryPose(this.scratchVec)
-      this.scratchVec2.set(0, -52, 0)
-      this.flight.flyTo(this.scratchVec, this.scratchVec2, { bounds: DIVE_BOUNDS })
-    } else {
-      this.flight.flyTo(this.cruisePose.pos, this.cruisePose.target, { bounds: CRUISE_BOUNDS })
-    }
-
-    this.container.style.cursor = nextMode === 'dive' ? 'crosshair' : 'grab'
-    // 模式切换必须出图（切回轨道模式后不能停在上一帧）
-    this.dirty = true
-
-    if (hadFocus) this.onFocusChange(null)
-    this.emitDiveHud()
-    this.onModeChangeCb?.(nextMode)
-  }
-
-  /** 镜头飞行结束：把相机交给当前介质的控制器 */
-  private handOffCamera(): void {
-    this.descending = false
-    if (this.mode === 'dive') {
-      this.pilot.setPose(this.camera.position, this.lookPoint)
-      if (this.focusLayer) this.pilot.setLookHold(this.focusWorldPos)
-      this.controls.enabled = false
-    } else {
-      this.controls.target.copy(this.lookPoint)
-      this.controls.enabled = true
-      this.controls.update()
-    }
-    this.dirty = true
-  }
-
-  private applyPilotPose(): void {
-    this.camera.position.copy(this.pilot.position)
-    this.lookPoint.copy(this.pilot.lookTarget)
-    this.camera.lookAt(this.lookPoint)
-  }
-
-  setDiveInput(patch: Partial<{ thrust: number; yaw: number; vertical: number }>): void {
-    if (patch.thrust !== undefined) this.pilot.input.thrust = patch.thrust
-    if (patch.yaw !== undefined) this.pilot.input.yaw = patch.yaw
-    if (patch.vertical !== undefined) this.pilot.input.vertical = patch.vertical
-  }
-
-  clearDiveInput(): void {
-    this.pilot.clearInput()
-  }
-
-  openSonar(): boolean {
-    if (this.mode !== 'dive' || this.flight.isFlying()) return false
-    const target = this.findSonarTarget()
-    if (!target) return false
-    const entry = this.itemIndex.get(target.id)
-    if (!entry) return false
-    this.focusNode(entry.layer, entry.id)
-    this.pingSonar()
-    return true
-  }
-
-  private findSonarTarget(): SonarNode | null {
-    const cam = this.camera.position
-    const contact = pickSonarTarget(
-      this.diveSonarNodes,
-      cam.x,
-      cam.y - this.bergGroup.position.y,
-      cam.z,
-      SONAR_RANGE,
-    )
-    return contact ? contact.node : null
-  }
-
-  private pingSonar(): void {
-    const ring = this.pingMesh
-    if (!ring) return
-    if (prefersReducedMotion()) {
-      // 减弱动效：脉冲直落终值（终值即不可见）
-      this.pingActive = false
-      this.pingProgress = 1
-      ring.visible = false
-      this.dirty = true
-      return
-    }
-    ring.visible = true
-    ring.position.copy(this.focusWorldPos)
-    this.pingProgress = 0
-    this.pingActive = true
-    this.dirty = true
-  }
-
-  // ── 拾取与 hover ──
-
-  private updateHover(): void {
-    if (!this.container) return
-    const rect = this.container.getBoundingClientRect()
-    const hit = pickNode(this.layers, this.camera, this.mouse, rect, {
-      radiusPx: this.coarsePointer ? 22 : 13,
-      dotPx: this.uniforms.uDotPx.value,
-      occluders: this.bergMeshes,
-      raycaster: this.raycaster,
-    })
-
-    if (hit) {
-      const layer = hit.layer as NodeLayerRuntime
-      if (this.currentHoverLayer !== layer || this.currentHoverId !== hit.id) {
-        this.hoverOff()
-        this.currentHoverLayer = layer
-        this.currentHoverId = hit.id
-        this.currentHoverItemId = layer.items[hit.id].id
-        this.hoverOn(layer, hit.id)
-        this.dirty = true
-      }
-      this.updateMagnet(hit, rect)
-      this.container.style.cursor = 'crosshair'
-    } else {
-      if (this.currentHoverLayer) {
-        this.hoverOff()
-        this.dirty = true
-      }
-      this.container.style.cursor = this.mode === 'dive' ? 'crosshair' : 'grab'
-    }
-  }
-
-  /** 磁性吸附：hover 中的节点朝指针方向轻微靠拢（最多 MAGNET_MAX_PX 像素） */
-  private updateMagnet(hit: PickHit, rect: { width: number; height: number }): void {
-    const layer = hit.layer as NodeLayerRuntime
-    const base = hit.id * 3
-    getNodeWorldPos(layer, hit.id, this.scratchWorldPos)
-    this.scratchVec.copy(this.scratchWorldPos).project(this.camera)
-    const cx = (this.scratchVec.x * 0.5 + 0.5) * rect.width
-    const cy = (-this.scratchVec.y * 0.5 + 0.5) * rect.height
-    let dx = this.pointerPx.x - cx
-    let dy = this.pointerPx.y - cy
-    const len = Math.hypot(dx, dy)
-    if (len > MAGNET_MAX_PX) {
-      const k = MAGNET_MAX_PX / len
-      dx *= k
-      dy *= k
-    }
-    const scale = this.uniforms.uPixelScale.value * Math.max(0.001, hit.depth)
-    this.scratchRight.setFromMatrixColumn(this.camera.matrixWorld, 0)
-    this.scratchUp.setFromMatrixColumn(this.camera.matrixWorld, 1)
-    layer.pullTargets[base] = (this.scratchRight.x * dx - this.scratchUp.x * dy) * scale
-    layer.pullTargets[base + 1] = (this.scratchRight.y * dx - this.scratchUp.y * dy) * scale
-    layer.pullTargets[base + 2] = (this.scratchRight.z * dx - this.scratchUp.z * dy) * scale
-    this.nodesActive = true
-  }
-
-  /** hover 进入：只点亮 hover 通道；被隔离的节点暂时解除隔离（其余通道不动） */
-  private hoverOn(layer: NodeLayerRuntime, id: number): void {
-    const base = id * 3
-    layer.targets[base] = 1
-    layer.gate[id] = 0
-    if (!(this.focusLayer === layer && this.focusId === id)) layer.targets[base + 2] = 0
-    this.nodesActive = true
-    this.triggerRipple(layer, id)
-  }
-
-  /** hover 离开：熄灭 hover、收回磁吸位移，并恢复 focus isolation */
-  private hoverOff(): void {
-    const layer = this.currentHoverLayer
-    const id = this.currentHoverId
-    if (layer && id >= 0) {
-      const base = id * 3
-      layer.targets[base] = 0
-      layer.gate[id] = 0
-      layer.pullTargets[base] = 0
-      layer.pullTargets[base + 1] = 0
-      layer.pullTargets[base + 2] = 0
-      if (this.focusLayer && !(this.focusLayer === layer && this.focusId === id)) {
-        layer.targets[base + 2] = 1
-      }
-      this.nodesActive = true
-    }
-    this.currentHoverLayer = null
-    this.currentHoverId = -1
-    this.currentHoverItemId = null
-  }
-
   // ── 节点状态（弹簧 + 错峰） ──
 
   /** 设置某个节点的 (hover, focus, dim) 目标；delay 为错峰延迟（秒） */
-  private setNodeTarget(
-    layer: NodeLayerRuntime,
-    id: number,
-    hover: number,
-    focus: number,
-    dim: number,
-    delay = 0,
-  ): void {
-    const base = id * 3
-    layer.targets[base] = hover
-    layer.targets[base + 1] = focus
-    layer.targets[base + 2] = dim
-    if (delay > 0) layer.gate[id] = this.timer.getElapsed() + delay
+  private setNodeTarget(index: number, hover: number, focus: number, dim: number, delay = 0): void {
+    const base = index * 3
+    this.starTargets[base] = hover
+    this.starTargets[base + 1] = focus
+    this.starTargets[base + 2] = dim
+    if (delay > 0) this.starGate[index] = this.timer.getElapsed() + delay
     this.nodesActive = true
   }
 
-  private triggerRipple(layer: NodeLayerRuntime, id: number): void {
+  private triggerRipple(index: number): void {
     if (prefersReducedMotion()) return
-    layer.state[id * 4 + 3] = 0
+    this.starState[index * 4 + 3] = 0
     this.nodesActive = true
   }
 
@@ -1090,199 +589,174 @@ export class Iceberg3DEngine {
     const s = this.springScratch
     const snappy = MOTION.springSnappy
     const base = MOTION.spring
+    const state = this.starState
+    const targets = this.starTargets
+    const velocities = this.starVelocities
+    const gate = this.starGate
+    const count = this.nodes.length
 
-    for (let l = 0; l < this.layers.length; l++) {
-      const layer = this.layers[l]
-      const count = layer.items.length
-      const state = layer.state
-      const targets = layer.targets
-      const velocities = layer.velocities
-      const pulls = layer.pulls
-      const pullTargets = layer.pullTargets
-      const pullVelocities = layer.pullVelocities
-      const gate = layer.gate
+    for (let i = 0; i < count; i++) {
+      const sb = i * 4
+      const tb = i * 3
 
-      for (let i = 0; i < count; i++) {
-        const sb = i * 4
-        const tb = i * 3
-
-        // 错峰：未到起跑时刻的节点先不动
-        if (elapsed < gate[i]) {
-          active = true
-          continue
-        }
-
-        for (let c = 0; c < 3; c++) {
-          const v = state[sb + c]
-          const t = targets[tb + c]
-          const vel = velocities[tb + c]
-          if (reduced) {
-            if (v !== t || vel !== 0) {
-              state[sb + c] = t
-              velocities[tb + c] = 0
-              changed = true
-            }
-            continue
-          }
-          if (Math.abs(v - t) < 1e-5 && Math.abs(vel) < 1e-5) continue
-          s.value = v
-          s.velocity = vel
-          s.target = t
-          stepSpring(s, c === 2 ? base : snappy, dt)
-          state[sb + c] = s.value
-          velocities[tb + c] = s.velocity
-          changed = true
-          if (!isSpringSettled(s)) active = true
-        }
-
-        // 磁性吸附位移
-        for (let c = 0; c < 3; c++) {
-          const v = pulls[tb + c]
-          const t = pullTargets[tb + c]
-          const vel = pullVelocities[tb + c]
-          if (reduced) {
-            if (v !== t || vel !== 0) {
-              pulls[tb + c] = t
-              pullVelocities[tb + c] = 0
-              changed = true
-            }
-            continue
-          }
-          if (Math.abs(v - t) < 1e-5 && Math.abs(vel) < 1e-5) continue
-          s.value = v
-          s.velocity = vel
-          s.target = t
-          stepSpring(s, snappy, dt)
-          pulls[tb + c] = s.value
-          pullVelocities[tb + c] = s.velocity
-          changed = true
-          if (!isSpringSettled(s)) active = true
-        }
-
-        // hover 扩散环
-        const ripple = state[sb + 3]
-        if (ripple < 1) {
-          const next = reduced ? 1 : Math.min(1, ripple + dt / 0.62)
-          state[sb + 3] = next
-          changed = true
-          if (next < 1) active = true
-        }
+      // 错峰：未到起跑时刻的节点先不动
+      if (elapsed < gate[i]) {
+        active = true
+        continue
       }
 
-      if (changed) {
-        layer.stateAttr.needsUpdate = true
-        layer.pullAttr.needsUpdate = true
+      for (let c = 0; c < 3; c++) {
+        const v = state[sb + c]
+        const t = targets[tb + c]
+        const vel = velocities[tb + c]
+        if (reduced) {
+          if (v !== t || vel !== 0) {
+            state[sb + c] = t
+            velocities[tb + c] = 0
+            changed = true
+          }
+          continue
+        }
+        if (Math.abs(v - t) < 1e-5 && Math.abs(vel) < 1e-5) continue
+        s.value = v
+        s.velocity = vel
+        s.target = t
+        stepSpring(s, c === 2 ? base : snappy, dt)
+        state[sb + c] = s.value
+        velocities[tb + c] = s.velocity
+        changed = true
+        if (!isSpringSettled(s)) active = true
+      }
+
+      // hover 扩散环
+      const ripple = state[sb + 3]
+      if (ripple < 1) {
+        const next = reduced ? 1 : Math.min(1, ripple + dt / 0.62)
+        state[sb + 3] = next
+        changed = true
+        if (next < 1) active = true
       }
     }
 
     if (changed) {
+      this.starStateAttr.needsUpdate = true
       this.nodeVersion++
       this.dirty = true
     }
     this.nodesActive = active
   }
 
+  /** 丝线高亮：当前节点 + 它的关联节点（定长数组，GPU 上按序号匹配） */
+  private setHighlight(center: number): void {
+    let n = 0
+    if (center >= 0) {
+      this.highlight[n++] = center
+      for (const to of this.neighborSet) {
+        if (to === center) continue
+        if (n >= MAX_HIGHLIGHT) break
+        this.highlight[n++] = to
+      }
+    }
+    for (let i = n; i < MAX_HIGHLIGHT; i++) this.highlight[i] = -1
+    this.threadMaterial.uniforms.uHighlightCount.value = n
+  }
+
+  // ── 拾取与 hover ──
+
+  private updateHover(): void {
+    if (!this.container) return
+    const rect = this.container.getBoundingClientRect()
+    const index = pickNode(this.nodes, this.camera, this.mouse, rect, {
+      radiusPx: this.coarsePointer ? STAR.pickRadiusCoarse : STAR.pickRadius,
+      occluders: [this.bergMesh],
+      raycaster: this.raycaster,
+    })
+
+    if (index >= 0) {
+      if (this.hoverIndex !== index) {
+        this.hoverOff()
+        this.hoverIndex = index
+        this.currentHoverId = this.nodes[index].id
+        this.hoverOn(index)
+        this.dirty = true
+        this.onHoverChange?.(this.currentHoverId)
+      }
+      this.container.style.cursor = 'pointer'
+    } else {
+      if (this.hoverIndex >= 0) {
+        this.hoverOff()
+        this.dirty = true
+        this.onHoverChange?.(null)
+      }
+      this.container.style.cursor = 'grab'
+    }
+  }
+
+  /** hover 进入：只点亮 hover 通道；被隔离的节点暂时解除隔离（其余通道不动） */
+  private hoverOn(index: number): void {
+    const base = index * 3
+    this.starTargets[base] = 1
+    this.starGate[index] = 0
+    if (this.focusIndex !== index) this.starTargets[base + 2] = 0
+    this.nodesActive = true
+    this.triggerRipple(index)
+  }
+
+  /** hover 离开：熄灭 hover，并恢复 focus isolation */
+  private hoverOff(): void {
+    const index = this.hoverIndex
+    if (index >= 0) {
+      const base = index * 3
+      this.starTargets[base] = 0
+      this.starGate[index] = 0
+      if (this.focusIndex >= 0 && this.focusIndex !== index) this.starTargets[base + 2] = 1
+      this.nodesActive = true
+    }
+    this.hoverIndex = -1
+    this.currentHoverId = null
+  }
+
   // ── 聚焦 / 退出 ──
 
-  private focusNode(layer: NodeLayerRuntime, itemIndex: number): void {
-    if (this.currentHoverLayer) this.hoverOff()
-
-    this.bergGroup.updateMatrixWorld(true)
-    const worldPos = getNodeWorldPos(layer, itemIndex, this.scratchWorldPos)
-    const baseScale = layer.baseScales[itemIndex]
-    const item = layer.items[itemIndex]
-
-    this.focusLayer = layer
-    this.focusId = itemIndex
-    this.focusWorldPos.copy(worldPos)
-    this.currentFocusItemId = item.id
-
-    // focus isolation：当前词条点亮并画出聚焦环，其余节点淡出（错峰 20–40ms）
-    for (let l = 0; l < this.layers.length; l++) {
-      const target = this.layers[l]
-      const count = target.items.length
-      for (let i = 0; i < count; i++) {
-        const isFocus = target === layer && i === itemIndex
-        this.setNodeTarget(target, i, 0, isFocus ? 1 : 0, isFocus ? 0 : 1, this.staggerDelay(i))
-      }
+  private focusNode(index: number): void {
+    if (this.hoverIndex >= 0) {
+      this.hoverOff()
+      this.onHoverChange?.(null)
     }
 
-    const focus: FocusState = {
-      item,
-      worldPos: worldPos.clone(),
-      baseScale,
-      tierColor: this.categoryColorOf(item.category),
-    }
-    this.currentFocusState = focus
+    const nd = this.nodes[index]
+    this.focusIndex = index
+    this.currentFocusId = nd.id
 
-    this.moveCameraToFocus()
+    // 邻域高亮：当前词条 + 关联词条点亮，其余淡出（错峰 20–40ms）
+    this.neighborSet = new Set<number>([index])
+    for (const l of this.adjacency[index]) this.neighborSet.add(l.to)
+    this.applyDimTargets()
+    this.setHighlight(index)
+    this.focusBlend.target = 1
+
+    this.scratchVec.set(nd.x, nd.y, nd.z)
+    this.flight.focus(this.scratchVec)
     this.dirty = true
-    this.onFocusChange(focus)
-    this.emitDiveHud()
-  }
-
-  private categoryColorOf(category: string): number {
-    const hex = this.data.categoryColors?.[category]
-    if (!hex) return 0xffffff
-    return parseInt(hex.replace('#', ''), 16) || 0xffffff
-  }
-
-  /** 按当前介质把镜头送到当前聚焦节点（可打断：飞行途中改目标只是换个弹簧目标） */
-  private moveCameraToFocus(): void {
-    const focus = this.currentFocusState
-    if (!focus) return
-    const worldPos = this.focusWorldPos
-    const distance = resolveFocusDistance(focus.baseScale, this.container.getBoundingClientRect().width)
-
-    if (this.mode === 'dive') {
-      // 潜航聚焦：停在目标外侧（跨介质时停在水面之下、隔着水看目标）
-      this.scratchVec.set(worldPos.x, 0, worldPos.z)
-      if (this.scratchVec.lengthSq() < 1e-4) this.scratchVec.set(0, 0, 1)
-      this.scratchVec.normalize()
-      this.scratchVec2.copy(worldPos).addScaledVector(this.scratchVec, distance)
-      this.scratchVec2.y += distance * 0.2
-      if (this.flight.isFlying()) {
-        // 穿水途中点中：直接改写飞行目标，镜头连续过渡到新机位
-        this.flight.flyTo(this.scratchVec2, worldPos, { bounds: DIVE_BOUNDS })
-      } else {
-        this.pilot.flyTo(this.scratchVec2, worldPos)
-        this.pilot.setLookHold(worldPos)
-      }
-    } else {
-      // 轨道聚焦：沿最短弧线靠近 + 让出详情面板（飞行途中点中也只是改写弹簧目标）
-      this.flight.focus(focus)
-    }
+    this.onFocusChange(nd.id)
   }
 
   private clearFocusState(): void {
-    this.focusLayer = null
-    this.focusId = -1
-    this.currentFocusState = null
-    this.currentFocusItemId = null
+    this.focusIndex = -1
+    this.currentFocusId = null
+    this.neighborSet = new Set<number>()
     this.hoverOff()
-    // 所有节点回到常态（错峰）
-    for (let l = 0; l < this.layers.length; l++) {
-      const layer = this.layers[l]
-      for (let i = 0; i < layer.items.length; i++) {
-        this.setNodeTarget(layer, i, 0, 0, 0, this.staggerDelay(i))
-      }
-    }
-    if (this.pingMesh) {
-      this.pingActive = false
-      this.pingProgress = 1
-      this.pingMesh.visible = false
-    }
+    this.applyDimTargets()
+    this.setHighlight(-1)
+    this.focusBlend.target = 0
   }
 
   private exitFocus(): void {
-    if (this.currentFocusItemId === null && !this.flight.isFocusMode) return
-    if (this.mode === 'cruise' && !this.descending) this.flight.exit()
-    this.pilot.cancelFlight()
-    this.pilot.setLookHold(null)
+    if (this.currentFocusId === null && !this.flight.isFocusMode) return
+    this.flight.exit()
     this.clearFocusState()
     this.dirty = true
     this.onFocusChange(null)
-    this.emitDiveHud()
   }
 
   focusById(id: string | null): boolean {
@@ -1290,42 +764,60 @@ export class Iceberg3DEngine {
       this.exitFocus()
       return true
     }
-    if (id === this.currentFocusItemId) return true
-    const entry = this.itemIndex.get(id)
-    if (!entry) return false
-    this.focusNode(entry.layer, entry.id)
+    if (id === this.currentFocusId) return true
+    const index = this.indexById.get(id)
+    if (index === undefined) return false
+    this.focusNode(index)
     return true
   }
 
-  // ── HUD ──
-
-  /** 相机方位角（0° = 正北 -Z，顺时针）：cruise 下仪表罗盘用，环绕时实时变化 */
-  private cameraHeadingDeg(): number {
-    const f = this.camera.getWorldDirection(this.scratchHeading)
-    const deg = Math.atan2(f.x, -f.z) * (180 / Math.PI)
-    return (deg + 360) % 360
+  /**
+   * 搜索命中集合：命中的节点点亮、其余压暗（不改变相机，也不改变聚焦）。
+   * `null` = 没有搜索（恢复全亮）。与 focus isolation 正交：两者都写 dim 通道，
+   * 搜索只影响「没有聚焦」时的 dim 目标。
+   */
+  setSearchFilter(ids: ReadonlySet<string> | null): void {
+    this.searchFilter = ids
+    if (this.currentFocusId !== null) return
+    this.applyDimTargets()
   }
 
-  private emitDiveHud(): void {
-    if (!this.onDiveHud || !this.camera) return
-    const cam = this.camera.position
-    const target = this.mode === 'dive' ? this.findSonarTarget() : null
-    const hud: DiveHud = {
-      depthM: depthMeters(cam.y),
-      tierIndex: tierAtY(cam.y),
-      speedKn: this.mode === 'dive' ? this.pilot.speedKn() : 0,
-      sonarTitle: target ? target.title : null,
-      sonarDistM: target ? sonarDistanceMeters(this.camera.position.distanceTo(this.sonarNodePos(target))) : null,
-      underwater: this.envState.underwater,
-      headingDeg: this.mode === 'dive' ? this.pilot.headingDeg() : this.cameraHeadingDeg(),
-      lockedId: this.currentFocusItemId,
-      hoverId: this.currentHoverItemId,
+  /** 按当前状态重写全部节点的 dim 目标（聚焦邻域 / 搜索命中 / 全亮） */
+  private applyDimTargets(): void {
+    const center = this.focusIndex
+    const focused = center >= 0
+    for (let i = 0; i < this.nodes.length; i++) {
+      let dim = 0
+      if (focused) dim = this.neighborSet.has(i) ? 0 : 1
+      else if (this.searchFilter) dim = this.searchFilter.has(this.nodes[i].id) ? 0 : 1
+      this.setNodeTarget(i, 0, i === center ? 1 : 0, dim, this.staggerDelay(i))
     }
-    this.onDiveHud(hud)
+    if (this.hoverIndex >= 0) this.starTargets[this.hoverIndex * 3 + 2] = 0
   }
 
-  private sonarNodePos(node: SonarNode): THREE.Vector3 {
-    return this.scratchVec2.set(node.x, node.y + this.bergGroup.position.y, node.z)
+  /** 回到初始机位（退出聚焦 + 飞回 home） */
+  resetView(): void {
+    if (this.currentFocusId !== null) {
+      this.clearFocusState()
+      this.onFocusChange(null)
+    }
+    this.flight.isFocusMode = false
+    this.controls.enabled = false
+    this.controls.autoRotate = false
+    this.flight.flyTo(this.homePos, this.homeLook)
+    this.dirty = true
+  }
+
+  // ── 视角读数 ──
+
+  private emitView(): void {
+    if (!this.onViewChange || !this.camera) return
+    this.onViewChange({
+      cameraY: this.camera.position.y,
+      lookY: this.lookPoint.y,
+      distance: this.camera.position.distanceTo(this.lookPoint),
+      tierIndex: tierAtY(this.lookPoint.y),
+    })
   }
 
   // ── 交互事件 ──
@@ -1347,13 +839,9 @@ export class Iceberg3DEngine {
     this.isPointerDown = true
     this.isDragging = false
     this.lastInteractionElapsed = this.timer.getElapsed()
-    if (this.mode === 'dive') {
-      this.pilot.cancelFlight()
-      return
-    }
     this.controls.autoRotate = false
-    // 不锁输入：lockOn 飞行途中按下指针就把镜头交还给轨道控制器（穿水途中不打断）
-    if (this.flight.isFlying() && !this.descending) {
+    // 不锁输入：飞行途中按下指针就把镜头交还给轨道控制器
+    if (this.flight.isFlying()) {
       this.flight.interrupt()
       this.controls.target.copy(this.lookPoint)
       this.controls.enabled = true
@@ -1369,13 +857,15 @@ export class Iceberg3DEngine {
       this.pointerDownPos.distanceTo(this._dragVec.set(e.clientX, e.clientY)) > 5
     ) {
       this.isDragging = true
+      this.lastInteractionElapsed = this.timer.getElapsed()
     }
     if (this.isDragging) {
-      if (this.currentHoverLayer) {
+      if (this.hoverIndex >= 0) {
         this.hoverOff()
+        this.onHoverChange?.(null)
         this.dirty = true
       }
-      this.container.style.cursor = this.mode === 'dive' ? 'crosshair' : 'grab'
+      this.container.style.cursor = 'grabbing'
       return
     }
     if (this.coarsePointer) return
@@ -1384,7 +874,6 @@ export class Iceberg3DEngine {
     this.lastPickX = e.clientX
     this.lastPickY = e.clientY
     this.hasPickPos = true
-    this.needsPick = false
     this.nextHoverPickElapsed = this.timer.getElapsed() + HOVER_PICK_INTERVAL
     this.updateHover()
   }
@@ -1395,21 +884,20 @@ export class Iceberg3DEngine {
     this.isPointerDown = false
     if (this.isDragging) {
       this.isDragging = false
+      this.container.style.cursor = 'grab'
       return
     }
     const rect = this.container.getBoundingClientRect()
-    const hit = pickNode(this.layers, this.camera, this.mouse, rect, {
-      radiusPx: this.coarsePointer ? 22 : 13,
-      dotPx: this.uniforms.uDotPx.value,
-      occluders: this.bergMeshes,
+    const index = pickNode(this.nodes, this.camera, this.mouse, rect, {
+      radiusPx: this.coarsePointer ? STAR.pickRadiusCoarse : STAR.pickRadius,
+      occluders: [this.bergMesh],
       raycaster: this.raycaster,
     })
-    if (hit) {
-      this.focusNode(hit.layer as NodeLayerRuntime, hit.id)
+    if (index >= 0) {
+      this.focusNode(index)
       return
     }
-    if (this.currentFocusItemId === null) return
-    if (this.mode === 'cruise' && this.flight.isFlying()) return
+    if (this.currentFocusId === null) return
     this.exitFocus()
   }
 
@@ -1417,14 +905,12 @@ export class Iceberg3DEngine {
     this.pointerInside = false
     this.isPointerDown = false
     this.isDragging = false
-    this.needsPick = false
-    if (this.currentHoverLayer) {
+    if (this.hoverIndex >= 0) {
       this.hoverOff()
+      this.onHoverChange?.(null)
       this.dirty = true
     }
-    if (this.container) {
-      this.container.style.cursor = this.mode === 'dive' ? 'crosshair' : 'grab'
-    }
+    if (this.container) this.container.style.cursor = 'grab'
   }
 
   private onPointerCancel = () => {
@@ -1445,73 +931,64 @@ export class Iceberg3DEngine {
     this.lastElapsed = elapsed
     const reduced = prefersReducedMotion()
 
-    // 1) 相机：飞行（establish / descend / lockOn）> 潜航 > 轨道环绕
+    // 1) 相机：飞行（establish / lockOn）> 轨道环绕
     const flying = this.flight.isFlying()
     if (flying || this.flight.isComposing()) {
       this.flight.update(dt, reduced)
       if (this.flight.isFlying()) {
         this.lookPoint.copy(this.flight.look)
-        // 穿水途中的极轻微「呼吸」
-        if (this.breathAmp > 0.001 && !reduced) {
-          this.camera.position.y += Math.sin(elapsed * 2.1) * BREATH_AMPLITUDE * this.breathAmp
-        }
       } else if (flying) {
         this.handOffCamera()
       }
-    } else if (this.mode === 'dive') {
-      this.pilot.update(dt, reduced)
-      this.applyPilotPose()
     } else {
       if (this.controls.enabled) {
         this.controls.update()
-        // 统一约束：环绕同样不能穿模、不能翻到水面以下
-        if (constrainCameraPosition(this.camera.position, CRUISE_BOUNDS)) {
-          this.camera.lookAt(this.controls.target)
-        }
+        // 不穿模：相机不能钻进冰体
+        this.constrainCamera()
       }
       this.lookPoint.copy(this.controls.target)
     }
-    if (this.descending) this.breathAmp = Math.max(0, this.breathAmp - dt * 0.8)
     this.camera.updateMatrixWorld()
 
-    // 2) 环境：只由相机相对水面的高度决定（穿水时连续过渡）
-    this.applyEnvFromCamera()
     this.uniforms.uProjInv.value.copy(this.camera.projectionMatrixInverse)
     this.uniforms.uCamWorld.value.copy(this.camera.matrixWorld)
 
-    // 3) hover 拾取（节流到 20Hz）
+    // 2) hover 拾取（节流到 24Hz）
     if (
-      this.needsPick ||
-      (!this.coarsePointer && this.pointerInside && !this.isDragging && elapsed >= this.nextHoverPickElapsed)
+      !this.coarsePointer &&
+      this.pointerInside &&
+      !this.isDragging &&
+      elapsed >= this.nextHoverPickElapsed
     ) {
-      this.needsPick = false
       this.nextHoverPickElapsed = elapsed + HOVER_PICK_INTERVAL
       this.updateHover()
     }
 
-    // 4) 节点弹簧（hover / focus / 隔离 / 磁吸 / 扩散环）
+    // 3) 节点弹簧（hover / focus / 隔离 / 扩散环）
     this.updateNodes(dt, elapsed, reduced)
 
-    // 5) 声呐脉冲
-    if (this.pingActive) {
-      this.pingProgress = Math.min(1, this.pingProgress + dt / ((MOTION.slow * 2) / 1000))
-      ;(this.pingMesh.material as THREE.ShaderMaterial).uniforms.uProgress.value = this.pingProgress
-      this.pingMesh.position.copy(this.focusWorldPos)
-      if (this.pingProgress >= 1) {
-        this.pingActive = false
-        this.pingMesh.visible = false
+    // 4) 丝线高亮混合（弹簧：聚焦时底网压暗、邻域丝线亮起）
+    const blend = this.focusBlend
+    if (reduced) {
+      if (blend.value !== blend.target || blend.velocity !== 0) {
+        blend.value = blend.target
+        blend.velocity = 0
+        this.threadMaterial.uniforms.uFocusOn.value = blend.value
+        this.dirty = true
       }
+    } else if (!isSpringSettled(blend) || blend.value !== blend.target) {
+      stepSpring(blend, MOTION.spring, dt)
+      this.threadMaterial.uniforms.uFocusOn.value = blend.value
       this.dirty = true
     }
 
-    // 6) 环境性持续动效（减弱动效下全停）
+    // 5) 环境性持续动效（减弱动效下全停）
     if (!reduced) {
       this.uniforms.uTime.value = elapsed
-      this.post.setSeed((elapsed * 37) % 512)
-      if (!this.flight.isFocusMode && this.mode === 'cruise' && !this.flight.isFlying()) {
+      if (!this.flight.isFocusMode && !this.flight.isFlying() && !this.isPointerDown) {
         if (!this.controls.autoRotate && elapsed - this.lastInteractionElapsed > IDLE_ORBIT_DELAY) {
           this.controls.autoRotate = true
-          this.controls.autoRotateSpeed = 0.35
+          this.controls.autoRotateSpeed = IDLE_ORBIT_SPEED
         }
       } else if (this.controls.autoRotate) {
         this.controls.autoRotate = false
@@ -1521,22 +998,18 @@ export class Iceberg3DEngine {
       this.controls.autoRotate = false
     }
 
-    // 7) 聚焦追踪：潜航时注视点跟着节点走
-    if (this.focusLayer && this.mode === 'dive') this.pilot.setLookHold(this.focusWorldPos)
-
-    // 8) HUD（约 8Hz，两种模式都上报）
-    this.hudElapsed += dt
-    if (this.hudElapsed >= HUD_INTERVAL) {
-      this.hudElapsed = 0
-      this.emitDiveHud()
+    // 6) 视角读数（约 8Hz）
+    this.viewElapsed += dt
+    if (this.viewElapsed >= VIEW_INTERVAL) {
+      this.viewElapsed = 0
+      this.emitView()
     }
 
     const activeAnimations =
       this.flight.isFlying() ||
       this.flight.isComposing() ||
-      this.pilot.isFlying() ||
       this.nodesActive ||
-      this.pingActive
+      !isSpringSettled(this.focusBlend)
 
     // 用户驱动的任何状态变化（拖拽 / 缩放 / 聚焦终值 / resize）都兜底成一次重绘
     this.detectVisualChange()
@@ -1563,6 +1036,30 @@ export class Iceberg3DEngine {
     }
 
     this.animationId = requestAnimationFrame(this.animate)
+  }
+
+  /** 镜头飞行结束：把相机交给轨道控制器 */
+  private handOffCamera(): void {
+    this.controls.target.copy(this.lookPoint)
+    this.controls.enabled = true
+    this.controls.update()
+    this.dirty = true
+  }
+
+  /** 轨道环绕时把相机推到冰体之外（径向净空），并保证不会掉到海床之下 */
+  private constrainCamera(): void {
+    const pos = this.camera.position
+    const minR = bergRadiusAt(pos.y) + BERG_SHAPE.clearance * 0.8
+    const r = Math.hypot(pos.x, pos.z)
+    if (r < minR) {
+      const k = r < 1e-4 ? 1 : minR / r
+      if (r < 1e-4) pos.x = minR
+      else {
+        pos.x *= k
+        pos.z *= k
+      }
+      this.camera.lookAt(this.controls.target)
+    }
   }
 
   // ── 生命周期 ──

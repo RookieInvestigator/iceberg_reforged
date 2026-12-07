@@ -61,6 +61,12 @@ const SIMPLE_RE = /[·・~˜]/g;
 // 合并：中文后跟英文标点 → 中文标点
 const CN_PUNCT: Record<string, string> = { ',': '，', '.': '。', '!': '！', '?': '？', ';': '；', ':': '：' };
 const CN_PUNCT_RE = /(\p{Script=Han})([,\.!\?;:])/gu;
+/**
+ * 句读点号后的 ASCII 单词字符：说明这是文件名 / 扩展名 / 版本号 / 域名的一部分，
+ * 不是中文句读（`漢字.mp4` 的 `.` 不能变 `。`，`版本1.2` 同理）。
+ * 只豁免紧邻的那一个点号，后面的中文语境仍照常归一。
+ */
+const ASCII_WORD_RE = /[A-Za-z0-9]/;
 
 /**
  * 引号风格（clreq §2.1.2 的地区差异；实验开关，见 settingsStore.quoteStyle）：
@@ -149,7 +155,11 @@ function replaceQuotes(s: string, style: QuoteStyle = 'corner'): string {
   s = s.replace(SIMPLE_RE, m => SIMPLE_MAP[m]);
 
   // 中文后英文标点 → 中文标点（单次扫描替代 6 次）
-  s = s.replace(CN_PUNCT_RE, (_, han, punct) => han + (CN_PUNCT[punct] || punct));
+  // 例外：点号后紧跟 ASCII 字母/数字时是扩展名 / 版本 / 域名（漢字.mp4、版本1.2），保留半角
+  s = s.replace(CN_PUNCT_RE, (full, han: string, punct: string, offset: number) => {
+    if (punct === '.' && ASCII_WORD_RE.test(s[offset + full.length] || '')) return full
+    return han + (CN_PUNCT[punct] || punct)
+  });
 
   // 半角括号含中文 → 全角
   s = s.replace(/\(([^)]*[一-鿿][^)]*)\)/g, '（$1）');

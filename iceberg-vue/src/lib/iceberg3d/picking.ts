@@ -1,78 +1,61 @@
 import * as THREE from 'three'
-import type { IcebergItem } from '../data'
+import type { BergNode } from './bergGraph'
 
 /**
  * 词条拾取（屏幕空间）。
  *
- * 新视觉里节点是 2–4px 的实心圆点，几何射线几乎不可能命中；因此拾取改成
- * 「投影到屏幕 + 像素距离阈值」：命中半径 = 圆点半径 + 可点余量（桌面 ~14px / 触屏 ~24px）。
- * 多个候选重叠时取**像素距离最近**的，仅在几乎等距时按相机深度消歧；
- * 被冰体挡住的节点直接忽略（点在冰体上不该穿过去选中背后的词条）。
+ * 节点是 2–5px 的光点，几何射线几乎不可能命中；因此拾取改成「投影到屏幕 + 像素距离阈值」：
+ * 命中半径 = 光点半径 + 可点余量。多个候选重叠时取**像素距离最近**的，
+ * 仅在几乎等距时按相机深度消歧；被冰体挡住的节点直接忽略
+ * （点在冰体上不该穿过去选中背后的词条）。
  *
- * 零分配：所有中间向量与候选数组都是模块级复用。
+ * 零分配：所有中间向量都是模块级复用；`PickHit` 复用同一个对象（调用方即用即弃）。
  */
 
-export interface NodeLayer {
-  items: IcebergItem[]
-  /** 节点所在分组（挂在冰体组下，随冰体一起变换） */
-  group: THREE.Group
-  /** 基准位置（分组局部坐标），3 个一组 */
-  positions: Float32Array
-  /** 当前磁性吸附位移（分组局部坐标），3 个一组 */
-  pulls: Float32Array
-  baseScales: number[]
-  newFlags: boolean[]
-  tierIndex: number
+export interface PickOptions {
+  /** 命中半径（px，不含光点自身半径） */
+  radiusPx: number
+  /** 遮挡体（冰体网格）：命中点之前先撞到它们就算被挡住 */
+  occluders?: readonly THREE.Object3D[]
+  raycaster?: THREE.Raycaster
 }
 
 export interface PickHit {
-  layer: NodeLayer
-  /** 层内序号 */
-  id: number
+  /** 节点在 nodes 里的序号 */
+  index: number
   /** 指针到节点中心的屏幕距离（px） */
   distancePx: number
   /** 相机空间深度 */
   depth: number
 }
 
-export interface PickOptions {
-  /** 命中半径（px，不含圆点自身半径） */
-  radiusPx: number
-  /** 圆点半径（px） */
-  dotPx?: number
-  /** 遮挡体（冰体网格）：命中点之前先撞到它们就算被挡住 */
-  occluders?: readonly THREE.Object3D[]
-  raycaster?: THREE.Raycaster
-}
-
 const worldPos = new THREE.Vector3()
-const cameraPos = new THREE.Vector3()
 const projected = new THREE.Vector3()
 const viewPos = new THREE.Vector3()
 const fallbackRaycaster = new THREE.Raycaster()
 const intersections: THREE.Intersection[] = []
+const hit: PickHit = { index: -1, distancePx: 0, depth: 0 }
 
 /**
  * 拾取最接近指针的词条节点。
  * @param mouseNdc 指针的 NDC 坐标（-1..1）
  * @param rect 画布尺寸（px）
+ * @returns 命中的节点序号；未命中返回 -1（返回值而非对象：调用方不需要持有可变对象）
  */
 export function pickNode(
-  layers: readonly NodeLayer[],
+  nodes: readonly BergNode[],
   camera: THREE.Camera,
   mouseNdc: THREE.Vector2,
   rect: { width: number; height: number },
   opts: PickOptions,
-): PickHit | null {
+): number {
   const width = Math.max(1, rect.width)
   const height = Math.max(1, rect.height)
   const sx = (mouseNdc.x * 0.5 + 0.5) * width
   const sy = (-mouseNdc.y * 0.5 + 0.5) * height
-  const hitRadius = opts.radiusPx + (opts.dotPx ?? 2.2)
   const tieDistance = 1.5
 
   camera.updateMatrixWorld()
-  cameraPos.setFromMatrixPosition(camera.matrixWorld)
 
   // 遮挡：指针射线先撞到冰体的话，记录它的距离
   let occluderDistance = Infinity
@@ -86,66 +69,45 @@ export function pickNode(
     }
   }
 
-  let best: PickHit | null = null
+  let best = -1
   let bestDistance = Infinity
   let bestDepth = Infinity
 
-  for (let l = 0; l < layers.length; l++) {
-    const layer = layers[l]
-    layer.group.updateWorldMatrix(true, false)
-    const positions = layer.positions
-    const pulls = layer.pulls
-    const count = layer.items.length
+  for (let i = 0; i < nodes.length; i++) {
+    const nd = nodes[i]
+    worldPos.set(nd.x, nd.y, nd.z)
+    viewPos.copy(worldPos).applyMatrix4(camera.matrixWorldInverse)
+    if (viewPos.z >= -0.01) continue
+    const depth = -viewPos.z
 
-    for (let i = 0; i < count; i++) {
-      const base = i * 3
-      worldPos.set(
-        positions[base] + pulls[base],
-        positions[base + 1] + pulls[base + 1],
-        positions[base + 2] + pulls[base + 2],
-      )
-      worldPos.applyMatrix4(layer.group.matrixWorld)
+    projected.copy(worldPos).project(camera)
+    if (projected.z < -1 || projected.z > 1) continue
 
-      viewPos.copy(worldPos).applyMatrix4(camera.matrixWorldInverse)
-      if (viewPos.z >= -0.01) continue
-      const depth = -viewPos.z
+    const cx = (projected.x * 0.5 + 0.5) * width
+    const cy = (-projected.y * 0.5 + 0.5) * height
+    const distance = Math.hypot(sx - cx, sy - cy)
+    // 命中半径随光点大小略放宽（枢纽光点更大）
+    if (distance > opts.radiusPx + 2.2 + nd.w * 2.2) continue
 
-      projected.copy(worldPos).project(camera)
-      if (projected.z < -1 || projected.z > 1) continue
+    // 被冰体挡住：留一点余量，避免贴脸的节点被误判
+    if (depth > occluderDistance + 6) continue
 
-      const cx = (projected.x * 0.5 + 0.5) * width
-      const cy = (-projected.y * 0.5 + 0.5) * height
-      const distance = Math.hypot(sx - cx, sy - cy)
-      if (distance > hitRadius) continue
-
-      // 被冰体挡住：留一点余量，避免贴脸的节点被误判
-      if (depth > occluderDistance + 6) continue
-
-      const closer = distance < bestDistance - tieDistance
-      const tie = Math.abs(distance - bestDistance) <= tieDistance
-      if (closer || (tie && depth < bestDepth)) {
-        bestDistance = distance
-        bestDepth = depth
-        best = { layer, id: i, distancePx: distance, depth }
-      }
+    const closer = distance < bestDistance - tieDistance
+    const tie = Math.abs(distance - bestDistance) <= tieDistance
+    if (closer || (tie && depth < bestDepth)) {
+      bestDistance = distance
+      bestDepth = depth
+      best = i
+      hit.index = i
+      hit.distancePx = distance
+      hit.depth = depth
     }
   }
 
   return best
 }
 
-/** 节点世界坐标（可传入 target 复用，避免热路径分配） */
-export function getNodeWorldPos(
-  layer: NodeLayer,
-  id: number,
-  target: THREE.Vector3 = new THREE.Vector3(),
-): THREE.Vector3 {
-  const base = id * 3
-  return target
-    .set(
-      layer.positions[base] + layer.pulls[base],
-      layer.positions[base + 1] + layer.pulls[base + 1],
-      layer.positions[base + 2] + layer.pulls[base + 2],
-    )
-    .applyMatrix4(layer.group.matrixWorld)
+/** 最近一次命中的详情（配合 pickNode 使用；下一次调用会覆盖） */
+export function lastPickHit(): Readonly<PickHit> {
+  return hit
 }

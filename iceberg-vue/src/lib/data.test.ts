@@ -42,6 +42,18 @@ describe('replaceQuotes 中文排版规范化', () => {
     expect(norm('真的,好的').title).toBe('真的，好的')
   })
 
+  it('汉字后的英文点号：扩展名 / 版本 / 域名保留半角，真句读仍转中文', () => {
+    // 误伤修复：漢字.mp4 不能被改成 漢字。mp4（繁体「漢」同样受保护）
+    expect(norm('漢字.mp4').title).toBe('漢字.mp4')
+    expect(norm('汉字.exe').title).toBe('汉字.exe')
+    expect(norm('版本1.2发布').title).toBe('版本1.2发布')
+    expect(norm('官网example.com').title).toBe('官网example.com')
+    // 真句读照旧转换
+    expect(norm('真的,好的').title).toBe('真的，好的')
+    expect(norm('他说.然后').title).toBe('他说。然后')
+    expect(norm('真的!好').title).toBe('真的！好')
+  })
+
   it('desc 与 introText 同样生效', () => {
     const raw = {
       generatedAt: 1, tierOrder: [], tiers: {},

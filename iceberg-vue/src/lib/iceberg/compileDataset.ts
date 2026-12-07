@@ -21,8 +21,15 @@ import {
   type ConstellationsLayoutResult,
   type GraphEdge,
   type GraphNode,
+  type WordGraph,
 } from './wordGraph'
 import metaJson from '../../data/meta.json'
+import { computeBergLayout } from '../iceberg3d/bergLayout'
+import {
+  BERG_MAX_EDGES_PER_NODE,
+  type BergGraphEdge,
+  type BergGraphPayload,
+} from '../iceberg3d/bergGraph'
 
 export interface WallIndexItem {
   id: string
@@ -107,6 +114,8 @@ export interface CompiledDatasetResult {
   shards: TierShardPayload[]
   searchCorpus: SearchCorpusPayload
   starsGraph: SerializedStarsGraph
+  /** 3D 冰山的词条落位（构建期力导向，见 compileBergGraph） */
+  bergGraph: BergGraphPayload
 }
 
 function assembleForStyle(raw: any, appendix: AppendixData, style: QuoteStyle) {
@@ -239,6 +248,7 @@ export function compileIcebergDataset(
   const ranked = rankNodesByDegree(graph)
   const categories = categoryDistribution(graph)
   const sky = computeConstellationsLayout(graph, adj)
+  const bergGraph = compileBergGraph(graph, corner.flatItems, Number(raw.generatedAt) || 0)
 
   const wallIndex: WallIndexPayload = {
     generatedAt: Number(raw.generatedAt) || 0,
@@ -282,6 +292,73 @@ export function compileIcebergDataset(
       categories,
       sky,
     },
+    bergGraph,
+  }
+}
+
+/**
+ * 3D 冰山的词条落位（`data/berg-graph.json`）。
+ *
+ * 复用上面那张语义图（同分类 / 同地名 / 同时间 / 同名词 / 同标签 / 手工关联），
+ * 在构建期跑一次三维力导向，把「关联」翻译成空间上的靠近；深度由层级决定。
+ * 运行时只读坐标，不跑仿真、不引入 d3（d3-force-3d 只在构建期被这段代码用到）。
+ *
+ * 输出只带 3D 页面真正需要的字段（坐标 + 关联边），title / 分类 / 描述仍在
+ * wall-index 与分片里，避免 1.3 万条边里再重复一份词条元数据。
+ */
+function compileBergGraph(
+  graph: WordGraph,
+  flatItems: ReadonlyArray<{ id: string; tierIndex: number }>,
+  generatedAt: number,
+): BergGraphPayload {
+  const tierOf = new Map(flatItems.map((it) => [it.id, it.tierIndex]))
+
+  // 邻接表（一次遍历建好，避免每个节点都扫一遍全部边）
+  const incident: Array<Array<{ other: number; w: number }>> = graph.nodes.map(() => [])
+  for (const e of graph.edges) {
+    incident[e.a].push({ other: e.b, w: e.w })
+    incident[e.b].push({ other: e.a, w: e.w })
+  }
+
+  const layout = computeBergLayout(
+    graph.nodes.map((nd, i) => ({
+      id: nd.id,
+      tier: tierOf.get(nd.id) ?? 0,
+      links: incident[i].map((l) => ({ target: graph.nodes[l.other].id, weight: l.w })),
+    })),
+  )
+
+  // 边只留 3D 页面会画的那些：按权重降序，每个节点最多 BERG_MAX_EDGES_PER_NODE 条
+  const used = new Uint16Array(graph.nodes.length)
+  const kept = new Set<number>()
+  const edges: BergGraphEdge[] = []
+  const order = graph.edges.map((_, i) => i).sort((p, q) => graph.edges[q].w - graph.edges[p].w)
+  for (const ei of order) {
+    const e = graph.edges[ei]
+    if (used[e.a] >= BERG_MAX_EDGES_PER_NODE || used[e.b] >= BERG_MAX_EDGES_PER_NODE) continue
+    used[e.a]++
+    used[e.b]++
+    kept.add(ei)
+    edges.push({
+      a: e.a,
+      b: e.b,
+      w: Math.round(e.w * 100) / 100,
+      ...(e.explicit ? { x: 1 } : {}),
+      ...(e.reasons?.length ? { r: e.reasons.slice(0, 2).map((r) => `${r.kind}:${r.label}`) } : {}),
+    })
+  }
+
+  return {
+    generatedAt,
+    // 紧凑元组：坐标保留 1 位小数、权重 2 位（画面无差别，体积减半）
+    nodes: layout.map((nd) => [
+      nd.id,
+      Math.round(nd.x * 10) / 10,
+      Math.round(nd.y * 10) / 10,
+      Math.round(nd.z * 10) / 10,
+      Math.round(nd.w * 100) / 100,
+    ]),
+    edges,
   }
 }
 

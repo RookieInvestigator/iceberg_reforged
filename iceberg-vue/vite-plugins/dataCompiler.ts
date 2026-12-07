@@ -51,6 +51,7 @@ export function createDataCompilerPlugin(rootDir: string, base: string): {
     }
     assets.set('data/shards/search-corpus.json', JSON.stringify(compiled.searchCorpus))
     assets.set('data/stars-graph.json', JSON.stringify(compiled.starsGraph))
+    assets.set('data/berg-graph.json', JSON.stringify(compiled.bergGraph))
 
     cachedAssets = assets
     return assets

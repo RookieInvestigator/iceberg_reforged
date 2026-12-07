@@ -90,7 +90,10 @@ describe('getFirstInitial（词条名）', () => {
   })
 
   it('名称级覆盖优先于单字表（多音字/专有名词）', () => {
-    expect(getFirstInitial('日式ACG')).toBe('R') // 单字表「日」为 R，但走 NAME_INITIAL 覆盖
+    expect(getFirstInitial('日本')).toBe('R')
+    // ACG 是拉丁字母开头，走字母分支得 A；名称表同样设为 A，两条路径一致
+    expect(getFirstInitial('ACG')).toBe('A')
+    expect(getFirstInitial('人体特异功能')).toBe('R')
   })
 
   it('空值返回 #', () => {

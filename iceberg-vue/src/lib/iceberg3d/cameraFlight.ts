@@ -1,48 +1,34 @@
 import * as THREE from 'three'
 import type { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
-import type { IcebergItem } from '../data'
 import { MOTION, type SpringConfig } from './theme'
 import { Spring3, createSpring, isSpringSettled, shortestAngle, snapSpring, stepSpring } from './spring'
-import {
-  CRUISE_BOUNDS,
-  TRANSITION_BOUNDS,
-  bergClearance,
-  constrainCameraPosition,
-  type CameraBounds,
-} from './cameraConstraint'
-import { bergRadiusAt } from './diveLayout'
+import { BERG_SHAPE, bergRadiusAt, type BergShape } from './bergShape'
 
 /**
- * 相机分镜（establish / orbit / descend / lockOn 共用同一套弹簧状态）。
+ * 相机分镜（establish / orbit / lockOn 共用同一套弹簧状态）。
  *
  * 关键设计：相机位姿用**柱坐标弹簧**（绕冰轴的角度 / 半径 / 高度）驱动，而不是
  * 「起点 → 终点」的补间。于是：
  *  - 角度按最短弧线收敛 → 镜头沿弧线绕过去，不会直线穿过冰体；
- *  - 任何时刻改目标都保留当前速度 → 可打断、可连续衔接（descend 途中 lockOn 也不会跳帧）；
+ *  - 任何时刻改目标都保留当前速度 → 可打断、可连续衔接；
  *  - 半径下限 = 冰体表面 + 净空 → 路径永远不穿模；
  *  - 减弱动效下每帧直接落到终值。
- *
- * 纯函数（resolveFocusComposition / resolveFocusDistance）保持不变，供界面与单测复用。
  */
 
-/** 桌面端右侧面板让位：把目标推离画面中心，最多 76px */
-const DESKTOP_OFFSET_RATIO = 0.07
-const DESKTOP_MAX_OFFSET = 76
-/** 窄屏（与 Iceberg3DView 的底部面板断点一致）：不做横向偏移 */
-const NARROW_WIDTH = 640
-
-/** 聚焦机位距离 = 节点基准缩放 × 该比例 */
-export const FOCUS_DISTANCE_RATIO = 20
-export const FOCUS_DISTANCE_MIN = 12
-export const FOCUS_DISTANCE_MAX = 46
-/** 竖屏可见区只有画面上方一条，机位再近一档 */
-const NARROW_DISTANCE_FACTOR = 0.75
-
-/** 相机构图偏移：正值 x 让画面内容左移，正值 y 让画面内容上移（setViewOffset 像素语义） */
+/** 相机构图偏移（像素）：让出详情面板的位置 */
 export interface FocusComposition {
   x: number
   y: number
 }
+
+/** 构图偏移上限：桌面把目标推向面板对侧（横向），窄屏把目标上移到可见区中心（纵向） */
+const DESKTOP_OFFSET_RATIO = 0.08
+const DESKTOP_MAX_OFFSET = 96
+const NARROW_WIDTH = 640
+
+/** 聚焦机位距离：让目标光点连同它的邻域落在一个舒服的取景里 */
+export const FOCUS_DISTANCE_MIN = 86
+export const FOCUS_DISTANCE_MAX = 150
 
 /**
  * 聚焦构图偏移（纯函数，单测覆盖）。
@@ -65,25 +51,14 @@ export function resolveFocusComposition(
   return { x: 0, y: 0 }
 }
 
-/** 聚焦机位距离（纯函数）：随节点尺度缩放，窄屏再近一档 */
-export function resolveFocusDistance(baseScale: number, width: number): number {
-  const base = Math.min(FOCUS_DISTANCE_MAX, Math.max(FOCUS_DISTANCE_MIN, baseScale * FOCUS_DISTANCE_RATIO))
-  return width <= NARROW_WIDTH ? base * NARROW_DISTANCE_FACTOR : base
-}
-
-/** 聚焦态数据：词条 + 世界坐标 + 基准缩放 + 层级色（供 UI/URL 使用） */
-export interface FocusState {
-  item: IcebergItem
-  worldPos: THREE.Vector3
-  baseScale: number
-  tierColor: number
+/** 聚焦机位距离（纯函数）：窄屏再近一档（竖屏可见区只有画面上方一条） */
+export function resolveFocusDistance(width: number): number {
+  return width <= NARROW_WIDTH ? FOCUS_DISTANCE_MIN : FOCUS_DISTANCE_MAX
 }
 
 export interface FlyOptions {
   /** 弹簧档位：默认 MOTION.springCamera；开场推近用 MOTION.springEstablish */
   cfg?: SpringConfig
-  /** 终值位姿要满足的介质边界（默认允许跨越水面的过渡边界） */
-  bounds?: CameraBounds
 }
 
 export class CameraFlight {
@@ -111,6 +86,7 @@ export class CameraFlight {
   private viewWidth = 1
   private viewHeight = 1
   private scratch = new THREE.Vector3()
+  private readonly shape: BergShape
 
   constructor(
     private camera: THREE.PerspectiveCamera,
@@ -118,7 +94,10 @@ export class CameraFlight {
     private container: HTMLElement,
     /** 底部详情面板遮挡的高度（像素）；桌面侧边面板返回 0 */
     private getCoveredHeight: () => number = () => 0,
-  ) {}
+    shape: BergShape = BERG_SHAPE,
+  ) {
+    this.shape = shape
+  }
 
   private measure(): { width: number; height: number } {
     const rect = this.container.getBoundingClientRect()
@@ -148,14 +127,10 @@ export class CameraFlight {
    */
   flyTo(pos: THREE.Vector3, look: THREE.Vector3, opts: FlyOptions = {}): void {
     this.cfg = opts.cfg ?? MOTION.springCamera
-    // 终值必须落在目标介质的合法区域内；飞行途中用允许跨越水面的过渡边界
-    this.scratch.copy(pos)
-    constrainCameraPosition(this.scratch, opts.bounds ?? TRANSITION_BOUNDS)
-
-    const targetAngle = Math.atan2(this.scratch.z, this.scratch.x)
+    const targetAngle = Math.atan2(pos.z, pos.x)
     this.angle.target = this.angle.value + shortestAngle(this.angle.value, targetAngle)
-    this.radius.target = Math.hypot(this.scratch.x, this.scratch.z)
-    this.height.target = this.scratch.y
+    this.radius.target = Math.hypot(pos.x, pos.z)
+    this.height.target = pos.y
     this.lookSpring.retarget(look.x, look.y, look.z)
     this.active = true
   }
@@ -178,7 +153,7 @@ export class CameraFlight {
   }
 
   /** lockOn：从冰山外侧沿最短弧线靠近目标，并让出详情面板的位置 */
-  focus(target: FocusState): void {
+  focus(target: THREE.Vector3): void {
     if (!this.isFocusMode) {
       this.preFocusPos.copy(this.camera.position)
       this.preFocusLook.copy(this.look)
@@ -188,16 +163,16 @@ export class CameraFlight {
     this.controls.enabled = false
 
     const { width, height } = this.measure()
-    const distance = resolveFocusDistance(target.baseScale, width)
+    const distance = resolveFocusDistance(width)
 
     // 从冰山外侧观察目标，并略微抬高机位以保留空间纵深
-    this.scratch.copy(target.worldPos)
-    if (this.scratch.lengthSq() === 0) this.scratch.set(0, 0, 1)
+    this.scratch.set(target.x, 0, target.z)
+    if (this.scratch.lengthSq() < 1e-6) this.scratch.set(0, 0, 1)
     this.scratch.normalize()
-    const endPos = this.scratch.multiplyScalar(distance).add(target.worldPos)
-    endPos.y += distance * 0.28
+    const endPos = this.scratch.multiplyScalar(distance).add(target)
+    endPos.y += distance * 0.18
 
-    this.flyTo(endPos, target.worldPos, { cfg: MOTION.springCamera, bounds: CRUISE_BOUNDS })
+    this.flyTo(endPos, target, { cfg: MOTION.springCamera })
 
     const offset = this.resolveComposition(width, height)
     this.offsetX.target = offset.x
@@ -210,7 +185,7 @@ export class CameraFlight {
     if (!this.isFocusMode) return
     this.isFocusMode = false
     this.controls.enabled = false
-    if (this.hasPreFocus) this.flyTo(this.preFocusPos, this.preFocusLook, { bounds: CRUISE_BOUNDS })
+    if (this.hasPreFocus) this.flyTo(this.preFocusPos, this.preFocusLook)
     this.offsetX.target = 0
     this.offsetY.target = 0
     this.offsetActive = true
@@ -264,10 +239,9 @@ export class CameraFlight {
   private applyPose(): void {
     const angle = this.angle.value + this.parallax.value
     const y = this.height.value
-    const minRadius = bergRadiusAt(y) + bergClearance(y)
+    const minRadius = bergRadiusAt(y, this.shape) + this.shape.clearance
     const radius = Math.max(minRadius, this.radius.value)
     this.camera.position.set(Math.cos(angle) * radius, y, Math.sin(angle) * radius)
-    constrainCameraPosition(this.camera.position, TRANSITION_BOUNDS)
 
     this.look.set(this.lookSpring.x.value, this.lookSpring.y.value, this.lookSpring.z.value)
     this.camera.lookAt(this.look)

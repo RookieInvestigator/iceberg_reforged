@@ -1,19 +1,19 @@
 <script setup lang="ts">
 /**
- * 3D 冰山 / 潜航 —— 界面层。
+ * 3D 冰山 —— 界面层。
  *
- * 3D 核心（lib/iceberg3d）是「同一座冰山，两种介质」：cruise 与 dive 共用同一场景 / 相机 /
- * 后处理链，setMode() 只是让相机穿过水面。这里只负责浮在画布上的界面（无面板、无边框、
- * 无背景色块，信息靠留白 / 字重 / 字号 / 透明度分层）：
- *   左上 返回 + 标题 · 顶部居中 模式切换 · 右上 声呐 / 随机词条 / 快捷键提示 ·
- *   左侧 垂直深度标尺 · 底部 单行读数 · 右下 聚焦词条 · 潜航 + 触屏时的触控板。
- * 颜色 / 字号 / 圆角 / 间距 / 时长全部来自 lib/iceberg3d/theme.ts（cssVars() → --berg-*）。
+ * 引擎（lib/iceberg3d/engine.ts）负责场景、相机、拾取与邻域高亮；这里只负责
+ * 浮在画布上的界面与数据装配：
+ *   顶栏（返回 / 搜索 / 随机 / 重置视角）· 左侧深度标尺 · 右侧详情面板 · 加载 / 降级提示。
+ *
+ * 数据：词条落位来自构建期产物 `data/berg-graph.json`；标题 / 分类 / 标签来自
+ * `wall-index.json`（轻量索引）；正文与链接按需从 tier 分片水合（focused 词条才拉）。
+ * 颜色 / 字号 / 圆角 / 缓动全部走站点令牌，WebGL 侧走 lib/iceberg3d/theme.ts。
  */
-import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from 'vue'
+import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, provide, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import type { QuoteStyle } from '../lib/data'
 import {
-  buildIcebergDataFromV3,
   buildV3DatasetFromShards,
   getLoadedTierShards,
   getShardLoadTick,
@@ -22,98 +22,131 @@ import {
   loadTierShard,
   loadWallIndex,
 } from '../lib/dataLoader'
-import { Iceberg3DEngine, type DiveHud, type FocusState, type Iceberg3DMode } from '../lib/iceberg3d/engine'
+import type { BergGraphPayload } from '../lib/iceberg3d/bergGraph'
+import { BergScene, type BergView } from '../lib/iceberg3d/engine'
+import { createBergSearch, runBergSearch, suggestRows, type BergSearchState } from '../lib/iceberg3d/bergSearch'
 import { cssVars } from '../lib/iceberg3d/theme'
-import { tierDisplayName } from '../lib/iceberg/tierDisplay'
+import type { EntryView } from '../lib/iceberg/entryView'
+import { toEntryView } from '../lib/iceberg/entryView'
+import type { ContributorRecord, ExtraRecord, ReadingRecord } from '../lib/iceberg/appendix'
+import { itemCategories } from '../lib/iceberg/extraCategories'
+import {
+  CATEGORY_COLORS_KEY,
+  CONTRIBUTORS_MAP_KEY,
+  DEFAULT_COLOR_KEY,
+  EXTRA_MAP_KEY,
+  READING_MAP_KEY,
+  REFERENCES_MAP_KEY,
+  type ReferenceLink,
+} from '../lib/injectionKeys'
 import { quoteStyle } from '../lib/settingsStore'
 import { useI18n } from '../lib/useI18n'
 import { reportError } from '../lib/report'
 import BergDepthScale from '../components/iceberg3d/BergDepthScale.vue'
-import BergFocusEntry from '../components/iceberg3d/BergFocusEntry.vue'
-import BergModeSwitch from '../components/iceberg3d/BergModeSwitch.vue'
-import BergReadoutRow from '../components/iceberg3d/BergReadoutRow.vue'
-import BergTopActions from '../components/iceberg3d/BergTopActions.vue'
-import BergTouchPad from '../components/iceberg3d/BergTouchPad.vue'
-import '../components/iceberg3d/berg-hud.css'
+import BergEntryPanel from '../components/iceberg3d/BergEntryPanel.vue'
+import BergTopBar from '../components/iceberg3d/BergTopBar.vue'
 
 const { t } = useI18n()
 const route = useRoute()
 const router = useRouter()
 const QUERY_KEY = 'item'
-const MODE_KEY = 'mode'
 
-/** theme.ts 是唯一设计真源：根元素一次性注入 --berg-*，样式里只写 var(--berg-*) */
+/** theme.ts 是 WebGL 侧设计真源：根元素一次性注入 --berg-* */
 const themeVars = cssVars()
 
 const containerRef = ref<HTMLDivElement>()
+const topBarRef = ref<InstanceType<typeof BergTopBar>>()
 const isLoading = ref(true)
 const webglUnavailable = ref(false)
-const selectedEntry = ref<FocusState | null>(null)
-const mode = ref<Iceberg3DMode>(route.query[MODE_KEY] === 'dive' ? 'dive' : 'cruise')
+const focusedId = ref<string | null>(null)
+const hoveredId = ref<string | null>(null)
 const tierOrder = ref<string[]>([])
-/** 引擎是否已上报过仪表读数（未上报时读数显示「—」，不编造数值） */
-const hasHud = ref(false)
-const canvasFocused = ref(false)
-const diveHud = ref<DiveHud>({
-  depthM: 0,
-  tierIndex: 0,
-  speedKn: 0,
-  sonarTitle: null,
-  sonarDistM: null,
-  underwater: mode.value === 'dive' ? 1 : 0,
-  headingDeg: 0,
-  lockedId: null,
-})
+const total = ref(0)
+/** 引擎是否已上报过读数（未上报时标尺显示「—」，不编造数值） */
+const hasView = ref(false)
+const view = ref<BergView>({ cameraY: 0, lookY: 0, distance: 0, tierIndex: 0 })
 
-/** 仪表只在引擎就绪后出现 */
-const hudReady = computed(() => !isLoading.value && !webglUnavailable.value)
+/**
+ * 详情面板子组件（EntryBody / EntryActions / EntryMarks）按注入键取副表数据。
+ * 必须在 setup 同步阶段 provide：数据是异步加载的，所以先用空容器占位、
+ * 加载完成后就地填充（Map / 普通对象是引用，子组件读到的永远是同一个容器）。
+ */
+const appendix = {
+  categoryColors: {} as Record<string, string>,
+  defaultColor: '#FFFFFF',
+  references: new Map<string, ReferenceLink[]>(),
+  reading: new Map<string, ReadingRecord[]>(),
+  extra: new Map<string, ExtraRecord[]>(),
+  contributors: new Map<string, ContributorRecord[]>(),
+}
+provide(CATEGORY_COLORS_KEY, appendix.categoryColors)
+provide(DEFAULT_COLOR_KEY, appendix.defaultColor)
+provide(REFERENCES_MAP_KEY, appendix.references)
+provide(READING_MAP_KEY, appendix.reading)
+provide(EXTRA_MAP_KEY, appendix.extra)
+provide(CONTRIBUTORS_MAP_KEY, appendix.contributors)
 
-let engine: Iceberg3DEngine | null = null
+// ── 搜索 ──
+const query = ref('')
+const suggestOpen = ref(false)
+const hitCount = ref<number | null>(null)
+const suggest = shallowRef<ReturnType<typeof suggestRows>>([])
+let search: BergSearchState | null = null
+let searchDebounce = 0
+
+// ── 数据 ──
+let engine: BergScene | null = null
 let disposed = false
 /** keep-alive 失活期间不恢复渲染循环 */
 let wantPaused = false
 let listenersBound = false
-const itemTierMap = new Map<string, number>()
-let itemLookup = new Map<string, { desc: string; link: string }>()
 let idAliases: Record<string, string> = {}
+const itemTierMap = new Map<string, number>()
+const itemLookup = new Map<string, { title: string; desc: string; link: string; category: string; categoryColor: string; categories?: string[]; tags: string[]; tier: string }>()
+/** 邻域（来自构建期语义图）：id → 关联词条（按权重降序） */
+const neighborMap = new Map<string, Array<{ id: string; title: string; w: number }>>()
+/** 水合 tick：分片到位 / 正文写入后 +1，驱动 focusedView 重算（itemLookup 是普通 Map，不响应式） */
+const hydrateTick = ref(0)
 
-const selectedHydrating = computed(() => {
-  getShardLoadTick()
-  const id = selectedEntry.value?.item.id
+const focusedView = computed<EntryView | null>(() => {
+  const id = focusedId.value
+  if (!id) return null
+  // itemLookup 是普通 Map（原地水合 desc / link 不触发响应式），靠 hydrateTick 触发重算
+  void hydrateTick.value
+  const it = itemLookup.get(id)
+  if (!it) return null
+  return toEntryView({
+    id,
+    title: it.title,
+    tier: it.tier,
+    desc: it.desc,
+    category: it.category,
+    categoryColor: it.categoryColor,
+    categories: itemCategories(it),
+    tags: it.tags,
+    link: it.link,
+  })
+})
+
+const neighbors = computed(() => {
+  const id = focusedId.value
+  if (!id) return []
+  return (neighborMap.get(id) || []).map((nb) => ({ id: nb.id, title: nb.title }))
+})
+
+const hydrating = computed(() => {
+  void hydrateTick.value
+  const id = focusedId.value
   if (!id) return false
   const tierIndex = itemTierMap.get(id)
   if (tierIndex === undefined || tierIndex < 0) return false
   return !isTierShardLoaded(tierIndex) && isTierShardLoading(tierIndex)
 })
 
-const selectedTierLabel = computed(() => {
-  const id = selectedEntry.value?.item.id
-  const tierIndex = id ? itemTierMap.get(id) : undefined
-  if (tierIndex === undefined) return ''
-  return tierDisplayName(tierOrder.value[tierIndex] || '')
-})
+/** 仪表就绪（引擎已出图） */
+const hudReady = computed(() => !isLoading.value && !webglUnavailable.value)
 
-// ── 移动端细节 ──
-const HINT_KEY = 'iceberg3d-touch-hint-seen'
-const showTouchHint = ref(false)
-let hintTimer = 0
-const isCoarsePointer = () =>
-  typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches
-const isCoarse = ref(false)
-
-function dismissTouchHint() {
-  window.clearTimeout(hintTimer)
-  hintTimer = 0
-  showTouchHint.value = false
-  try { localStorage.setItem(HINT_KEY, '1') } catch {}
-}
-
-function initTouchHint() {
-  if (!isCoarsePointer()) return
-  try { if (localStorage.getItem(HINT_KEY)) return } catch {}
-  showTouchHint.value = true
-  hintTimer = window.setTimeout(dismissTouchHint, 5200)
-}
+// ── 数据水合 ──
 
 function resolveId(rawId: string | null): string | null {
   if (!rawId) return null
@@ -122,7 +155,8 @@ function resolveId(rawId: string | null): string | null {
 
 async function hydrateFocusedItem(id: string) {
   const tierIndex = itemTierMap.get(id)
-  if (tierIndex === undefined || isTierShardLoaded(tierIndex)) return
+  if (tierIndex === undefined) return
+  // 分片已在缓存里但正文还没写进 itemLookup（深链直接聚焦时）：照样写一次
   try {
     const shard = await loadTierShard(tierIndex)
     if (disposed) return
@@ -131,56 +165,32 @@ async function hydrateFocusedItem(id: string) {
     const q = (quoteStyle.value as QuoteStyle) || 'corner'
     const desc = (q === 'curly' ? (entry.descCurly ?? entry.desc) : entry.desc) || ''
     const refItem = itemLookup.get(id)
-    if (refItem) {
+    if (refItem && (refItem.desc !== desc || refItem.link !== (entry.link || refItem.link))) {
       refItem.desc = desc
       if (entry.link) refItem.link = entry.link
-    }
-    if (selectedEntry.value?.item.id === id) {
-      selectedEntry.value = {
-        ...selectedEntry.value,
-        item: {
-          ...selectedEntry.value.item,
-          desc,
-          link: entry.link ?? selectedEntry.value.item.link,
-        },
-      }
+      hydrateTick.value++
     }
   } catch {
     // 离线无缓存分片时保留索引基本信息，不阻塞 3D 浏览
   }
 }
 
-function syncUrl(focus: FocusState | null) {
-  if (!engine) return
-  const query = { ...route.query }
-  const id = focus?.item.id
-  if (id) query[QUERY_KEY] = id
-  else delete query[QUERY_KEY]
-  router.replace({ query }).catch(() => {})
+async function loadGraph(): Promise<BergGraphPayload> {
+  const base = import.meta.env.BASE_URL || '/'
+  const prefix = base.endsWith('/') ? base : `${base}/`
+  const res = await fetch(`${prefix}data/berg-graph.json`)
+  if (!res.ok) throw new Error(`Failed to load berg-graph.json: ${res.status}`)
+  return res.json() as Promise<BergGraphPayload>
 }
 
-function switchMode(next: Iceberg3DMode) {
-  if (mode.value === next) return
-  mode.value = next
-  releaseAll()
-  engine?.setMode(next)
-  const query = { ...route.query }
-  if (next === 'dive') query[MODE_KEY] = 'dive'
-  else delete query[MODE_KEY]
-  router.replace({ query }).catch(() => {})
-}
+// ── URL 同步 ──
 
-watch(
-  () => route.query[MODE_KEY],
-  (rawMode) => {
-    const next: Iceberg3DMode = rawMode === 'dive' ? 'dive' : 'cruise'
-    if (next !== mode.value) {
-      mode.value = next
-      releaseAll()
-      engine?.setMode(next)
-    }
-  },
-)
+function syncUrl(id: string | null) {
+  const next = { ...route.query }
+  if (id) next[QUERY_KEY] = id
+  else delete next[QUERY_KEY]
+  router.replace({ query: next }).catch(() => {})
+}
 
 watch(
   () => route.query[QUERY_KEY],
@@ -191,210 +201,166 @@ watch(
   },
 )
 
-// ── 仪表播报：独立隐藏 status，节流到最多 4s 一次，且只在摘要真的变了才更新 ──
-const ANNOUNCE_INTERVAL = 4000
-const liveText = ref('')
-let announceTimer = 0
-let lastDigest = ''
+// ── 搜索 ──
 
-function composeSummary(): string {
-  const hud = diveHud.value
-  const tier = `${t('hudTier')} ${tierDisplayName(tierOrder.value[hud.tierIndex] || '')}`
-  if (mode.value === 'dive') {
-    return `${t('hudDepth')} ${hud.depthM} m · ${tier} · ${t('hudSpeed')} ${hud.speedKn} kn`
-  }
-  const heading =
-    hasHud.value && hud.headingDeg !== undefined
-      ? `${t('hudHeading')} ${Math.round(hud.headingDeg)}°`
-      : t('hudHeading')
-  return `${heading} · ${tier}`
+function applySearch() {
+  if (!search || !engine) return
+  runBergSearch(search, query.value)
+  suggest.value = suggestRows(search)
+  hitCount.value = search.hits ? search.hits.length : null
+  engine.setSearchFilter(search.hitSet)
 }
 
-function flushAnnouncement() {
-  announceTimer = 0
-  const hud = diveHud.value
-  // 深度按 5m 分桶、航速只分「动 / 静」，避免微小抖动触发播报
-  const digest = [
-    mode.value,
-    Math.round(hud.depthM / 5),
-    hud.tierIndex,
-    hud.speedKn > 0 ? 1 : 0,
-    hud.lockedId ? 1 : 0,
-    hasHud.value ? 1 : 0,
-  ].join('|')
-  if (digest === lastDigest) return
-  lastDigest = digest
-  liveText.value = composeSummary()
-}
+watch(query, () => {
+  window.clearTimeout(searchDebounce)
+  searchDebounce = window.setTimeout(applySearch, 150)
+})
 
-watch(
-  () => [
-    mode.value,
-    diveHud.value.depthM,
-    diveHud.value.tierIndex,
-    diveHud.value.speedKn,
-    diveHud.value.lockedId,
-    hasHud.value,
-  ],
-  () => {
-    if (!announceTimer) announceTimer = window.setTimeout(flushAnnouncement, ANNOUNCE_INTERVAL)
-  },
-  { immediate: true },
-)
-
-// ── 潜航键盘操控：只在画布容器持有焦点时接管 ──
-/** 不在 window 上 preventDefault：容器失焦时方向键 / 空格照常归页面与读屏 */
-const DIVE_KEYS = new Set([
-  'KeyW', 'KeyA', 'KeyS', 'KeyD',
-  'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
-  'Space', 'ShiftLeft', 'ShiftRight',
-])
-const heldKeys = new Set<string>()
-
-function syncKeysToDive() {
-  if (!engine || mode.value !== 'dive') return
-  const thrust =
-    (heldKeys.has('KeyW') || heldKeys.has('ArrowUp') ? 1 : 0) +
-    (heldKeys.has('KeyS') || heldKeys.has('ArrowDown') ? -1 : 0)
-  const yaw =
-    (heldKeys.has('KeyD') || heldKeys.has('ArrowRight') ? 1 : 0) +
-    (heldKeys.has('KeyA') || heldKeys.has('ArrowLeft') ? -1 : 0)
-  const vertical =
-    (heldKeys.has('Space') ? 1 : 0) +
-    (heldKeys.has('ShiftLeft') || heldKeys.has('ShiftRight') ? -1 : 0)
-  engine.setDiveInput({ thrust, yaw, vertical })
-}
-
-function releaseAll() {
-  if (heldKeys.size > 0) heldKeys.clear()
-  engine?.clearDiveInput()
-}
-
-function onCanvasKeyDown(e: KeyboardEvent) {
-  if (mode.value !== 'dive') return
-  // 浏览器 / 读屏快捷键一律不碰
-  if (e.ctrlKey || e.metaKey || e.altKey) return
-  if (e.code === 'Enter') {
-    if (!selectedEntry.value && engine?.openSonar()) e.preventDefault()
-    return
-  }
-  if (!DIVE_KEYS.has(e.code)) return
-  e.preventDefault()
-  heldKeys.add(e.code)
-  syncKeysToDive()
-}
-
-function onCanvasKeyUp(e: KeyboardEvent) {
-  if (heldKeys.delete(e.code)) syncKeysToDive()
-}
-
-function onCanvasBlur() {
-  canvasFocused.value = false
-  releaseAll()
-}
-
-/** 指针点画布时把焦点交给容器（OrbitControls 不抢焦点，但不同内核行为不一致，这里显式兜底） */
-function focusCanvas() {
-  containerRef.value?.focus({ preventScroll: true })
-}
-
-/** Esc 关闭词条：挂在页面根上（只在焦点位于本页内时生效，不吞全局按键） */
-function onRootKeydown(e: KeyboardEvent) {
-  if (e.key !== 'Escape' || !selectedEntry.value) return
-  e.preventDefault()
-  closeFocus()
-}
-
-function onWindowBlur() {
-  releaseAll()
-}
-
-function onVisibilityChange() {
-  if (document.hidden) {
-    releaseAll()
-    engine?.pause()
-  } else if (!wantPaused) {
-    engine?.resume()
-  }
-}
-
-function setTouchInput(axis: 'thrust' | 'yaw' | 'vertical', value: number) {
-  if (!engine || mode.value !== 'dive') return
-  engine.setDiveInput({ [axis]: value })
-}
-
-function openSonar() {
-  engine?.openSonar()
-}
-
-function closeFocus() {
-  engine?.focusById(null)
+function pickSuggest(id: string) {
+  query.value = ''
+  suggestOpen.value = false
+  engine?.focusById(id)
 }
 
 function pickRandom() {
   if (!engine) return
   const ids = [...itemLookup.keys()]
   if (!ids.length) return
-  const current = selectedEntry.value?.item.id
+  const current = focusedId.value
   const pool = current ? ids.filter((id) => id !== current) : ids
   engine.focusById(pool[Math.floor(Math.random() * pool.length)])
 }
 
-// ── 生命周期：监听只绑一次，keep-alive 失活即解绑 ──
+function resetView() {
+  query.value = ''
+  suggestOpen.value = false
+  engine?.resetView()
+}
+
+// ── 键盘 ──
+
+/** Esc 关闭词条；「/」聚焦搜索（焦点在输入框里时不重复触发） */
+function onRootKeydown(e: KeyboardEvent) {
+  if (e.key === 'Escape' && focusedId.value && !suggestOpen.value) {
+    e.preventDefault()
+    engine?.focusById(null)
+    return
+  }
+  if (e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    const tag = (e.target as HTMLElement | null)?.tagName
+    if (tag === 'INPUT' || tag === 'TEXTAREA') return
+    e.preventDefault()
+    topBarRef.value?.focusSearch()
+  }
+}
+
+function onVisibilityChange() {
+  if (document.hidden) {
+    engine?.pause()
+  } else if (!wantPaused) {
+    engine?.resume()
+  }
+}
+
 function bindListeners() {
   if (listenersBound) return
   listenersBound = true
   document.addEventListener('visibilitychange', onVisibilityChange)
-  window.addEventListener('blur', onWindowBlur)
 }
 
 function unbindListeners() {
   if (!listenersBound) return
   listenersBound = false
   document.removeEventListener('visibilitychange', onVisibilityChange)
-  window.removeEventListener('blur', onWindowBlur)
 }
+
+// ── 生命周期 ──
 
 onMounted(async () => {
   const container = containerRef.value
   if (!container) return
 
   bindListeners()
-  isCoarse.value = isCoarsePointer()
 
-  if (!Iceberg3DEngine.supportsWebGL2()) {
+  if (!BergScene.supportsWebGL2()) {
     webglUnavailable.value = true
     isLoading.value = false
     return
   }
 
   try {
-    const wi = await loadWallIndex()
+    const [wi, graph] = await Promise.all([loadWallIndex(), loadGraph()])
     if (disposed) return
 
     const v3Ds = buildV3DatasetFromShards(wi, getLoadedTierShards(), (quoteStyle.value as QuoteStyle) || 'corner')
     tierOrder.value = v3Ds.tierOrder
     idAliases = v3Ds.idAliases
     itemTierMap.clear()
-    itemLookup = new Map()
+    itemLookup.clear()
     for (const it of v3Ds.items) {
       itemTierMap.set(it.id, it.tierIndex)
       itemLookup.set(it.id, it)
     }
+    total.value = v3Ds.items.length
 
-    const icebergData = buildIcebergDataFromV3(v3Ds)
-    engine = new Iceberg3DEngine({
+    // 邻域表：构建期图里的边 → 标题（标题来自轻量索引）
+    neighborMap.clear()
+    const indexOf = new Map<string, number>()
+    graph.nodes.forEach((tuple, i) => indexOf.set(tuple[0], i))
+    for (const e of graph.edges) {
+      const a = graph.nodes[e.a]?.[0]
+      const b = graph.nodes[e.b]?.[0]
+      if (!a || !b) continue
+      const push = (from: string, to: string) => {
+        const title = itemLookup.get(to)?.title
+        if (!title) return
+        const list = neighborMap.get(from)
+        if (list) list.push({ id: to, title, w: e.w })
+        else neighborMap.set(from, [{ id: to, title, w: e.w }])
+      }
+      push(a, b)
+      push(b, a)
+    }
+    for (const list of neighborMap.values()) list.sort((x, y) => y.w - x.w)
+
+    // 搜索索引（标题 / 标签 / 分类；正文不在 3D 页索引里）
+    search = createBergSearch(
+      v3Ds.items.map((it) => ({
+        id: it.id,
+        title: it.title,
+        category: it.category,
+        tags: it.tags,
+        color: it.categoryColor,
+      })),
+    )
+
+    // 详情面板的副表数据：就地填进 setup 阶段 provide 的容器（引用不变，子组件无需重新注入）
+    Object.assign(appendix.categoryColors, v3Ds.categoryColors)
+    appendix.defaultColor = v3Ds.defaultColor
+    appendix.references.clear()
+    for (const [k, v] of v3Ds.references) appendix.references.set(k, v)
+    appendix.reading.clear()
+    for (const [k, v] of v3Ds.reading) appendix.reading.set(k, v)
+    appendix.extra.clear()
+    for (const [k, v] of v3Ds.extra) appendix.extra.set(k, v)
+    appendix.contributors.clear()
+    for (const [k, v] of v3Ds.contributors) appendix.contributors.set(k, v)
+
+    engine = new BergScene({
       container,
-      data: icebergData,
-      mode: mode.value,
-      onFocusChange: (focus) => {
-        selectedEntry.value = focus
-        syncUrl(focus)
-        if (focus) void hydrateFocusedItem(focus.item.id)
+      graph,
+      colorOf: (id) => itemLookup.get(id)?.categoryColor || v3Ds.defaultColor,
+      onFocusChange: (id) => {
+        focusedId.value = id
+        syncUrl(id)
+        if (id) void hydrateFocusedItem(id)
       },
-      onDiveHud: (hud) => {
-        hasHud.value = true
-        diveHud.value = hud
+      onHoverChange: (id) => {
+        hoveredId.value = id
+      },
+      onViewChange: (next) => {
+        hasView.value = true
+        view.value = next
       },
       onReady: () => {
         isLoading.value = false
@@ -408,19 +374,16 @@ onMounted(async () => {
       },
     })
     engine.init()
-    initTouchHint()
 
     const initial = resolveId(typeof route.query[QUERY_KEY] === 'string' ? route.query[QUERY_KEY] : null)
     if (initial) engine.focusById(initial)
     if (wantPaused) engine.pause()
   } catch (err) {
-    reportError('iceberg3d', err, { phase: 'load-index' })
+    reportError('iceberg3d', err, { phase: 'load' })
     isLoading.value = false
     webglUnavailable.value = true
   }
 })
-
-watch(selectedEntry, (entry) => { if (entry) dismissTouchHint() })
 
 onActivated(() => {
   wantPaused = false
@@ -430,15 +393,13 @@ onActivated(() => {
 
 onDeactivated(() => {
   wantPaused = true
-  releaseAll()
   unbindListeners()
   engine?.pause()
 })
 
 onBeforeUnmount(() => {
   disposed = true
-  window.clearTimeout(hintTimer)
-  window.clearTimeout(announceTimer)
+  window.clearTimeout(searchDebounce)
   unbindListeners()
   engine?.dispose()
   engine = null
@@ -446,25 +407,12 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div
-    class="berg-page"
-    :class="[`is-${mode}`, { 'is-focused': !!selectedEntry }]"
-    :style="themeVars"
-    @keydown="onRootKeydown"
-  >
-    <!-- 画布容器：可聚焦，持有焦点时才接管潜航键盘 -->
+  <div class="berg-page" :style="themeVars" @keydown="onRootKeydown">
     <div
       ref="containerRef"
       class="berg-canvas"
-      tabindex="0"
       role="application"
       :aria-label="t('homeCta2Title')"
-      :aria-describedby="mode === 'dive' ? 'berg-canvas-hint' : undefined"
-      @pointerdown="focusCanvas"
-      @focus="canvasFocused = true"
-      @blur="onCanvasBlur"
-      @keydown="onCanvasKeyDown"
-      @keyup="onCanvasKeyUp"
     ></div>
 
     <div v-if="isLoading" class="berg-status" role="status" aria-live="polite">
@@ -473,63 +421,52 @@ onBeforeUnmount(() => {
     </div>
     <div v-else-if="webglUnavailable" class="berg-status" role="alert">
       <span>{{ t('webglUnsupported') }}</span>
-      <router-link to="/home" class="berg-line-btn">{{ t('backToHome') }}</router-link>
+      <router-link to="/" class="berg-status-link">{{ t('otdBackToIceberg') }}</router-link>
     </div>
 
-    <header class="berg-top">
-      <div class="berg-id">
-        <router-link to="/home" class="berg-text-btn">
-          <span aria-hidden="true">←</span>
-          <span>{{ t('backToHome') }}</span>
-        </router-link>
-        <h1 class="berg-id-title">{{ t('homeCta2Title') }}</h1>
-      </div>
-
-      <BergModeSwitch class="berg-top-center" :mode="mode" @change="switchMode" />
-
-      <BergTopActions
-        class="berg-top-right"
-        :mode="mode"
-        :hud="diveHud"
-        :canvas-focused="canvasFocused"
-        :show-keys="!isCoarse"
-        :touch-hint="showTouchHint && isCoarse"
-        @sonar="openSonar"
-        @random="pickRandom"
-      />
-    </header>
-
-    <p v-if="mode === 'dive'" id="berg-canvas-hint" class="berg-sr-only">{{ t('diveHint') }}</p>
+    <BergTopBar
+      ref="topBarRef"
+      v-model:query="query"
+      v-model:suggest-open="suggestOpen"
+      :suggest="suggest"
+      :hit-count="hitCount"
+      :total="total"
+      @pick="pickSuggest"
+      @random="pickRandom"
+      @reset="resetView"
+    />
 
     <BergDepthScale
       v-if="hudReady"
-      :mode="mode"
-      :hud="diveHud"
+      :look-y="view.lookY"
+      :tier-index="view.tierIndex"
       :tier-order="tierOrder"
-      :known="hasHud"
+      :known="hasView"
     />
 
-    <BergReadoutRow
-      v-if="hudReady"
-      :mode="mode"
-      :hud="diveHud"
-      :tier-order="tierOrder"
-      :known="hasHud"
+    <BergEntryPanel
+      :view="focusedView"
+      :neighbors="neighbors"
+      :hydrating="hydrating"
+      @close="engine?.focusById(null)"
+      @navigate="(id) => engine?.focusById(id)"
     />
 
-    <BergTouchPad
-      v-if="mode === 'dive' && hudReady && !selectedEntry"
-      @axis="setTouchInput"
-    />
+    <!-- hover 提示：只在没有聚焦词条时出现（聚焦时详情面板已经给出完整信息） -->
+    <p v-if="hoveredId && !focusedId" class="berg-hover" aria-hidden="true">
+      {{ itemLookup.get(hoveredId)?.title }}
+    </p>
 
-    <BergFocusEntry
-      :entry="selectedEntry"
-      :tier-label="selectedTierLabel"
-      :hydrating="selectedHydrating"
-    />
-
-    <!-- 仪表播报：视觉读数 8Hz 变化，这里节流到最多 4s 一次 -->
-    <p class="berg-sr-only" role="status" aria-live="polite" aria-atomic="true">{{ liveText }}</p>
+    <!-- 状态播报：聚焦 / 搜索结果变化 -->
+    <p class="berg-sr-only" role="status" aria-live="polite" aria-atomic="true">
+      {{
+        focusedId
+          ? itemLookup.get(focusedId)?.title
+          : hitCount !== null
+            ? `${hitCount} / ${total}`
+            : ''
+      }}
+    </p>
   </div>
 </template>
 
@@ -538,13 +475,13 @@ onBeforeUnmount(() => {
   position: fixed;
   inset: 0;
   overflow: hidden;
-  background-color: var(--berg-bg);
-  color: var(--berg-ink);
-  font-family: var(--berg-font-sans);
+  background-color: #04060a;
+  color: var(--color-text-primary);
+  font-family: var(--font-sans);
   -webkit-font-smoothing: antialiased;
 }
 
-/* 画布铺满视口；天空 / 水体都在 WebGL 内渲染，界面层不再叠 CSS 天空 */
+/* 画布铺满视口；天空 / 水体 / 冰山都在 WebGL 内渲染，界面层不再叠 CSS 天空 */
 .berg-canvas {
   position: absolute;
   inset: 0;
@@ -553,85 +490,46 @@ onBeforeUnmount(() => {
 }
 
 .berg-page .berg-canvas:focus-visible {
-  outline: calc(var(--berg-hair) * 2) solid var(--berg-accent);
-  outline-offset: calc(var(--berg-hair) * -6);
-}
-
-.berg-top {
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  z-index: 10;
-  display: grid;
-  grid-template-columns: 1fr auto 1fr;
-  align-items: start;
-  gap: var(--berg-space-4);
-  padding:
-    calc(var(--berg-pad) + env(safe-area-inset-top, 0px))
-    calc(var(--berg-pad) + env(safe-area-inset-right, 0px))
-    0
-    calc(var(--berg-pad) + env(safe-area-inset-left, 0px));
-  pointer-events: none;
-}
-
-.berg-top > * {
-  pointer-events: auto;
-}
-
-.berg-id {
-  justify-self: start;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: var(--berg-space-1);
-  min-width: 0;
-}
-
-.berg-id-title {
-  margin: 0;
-  font-size: var(--berg-fs-label);
-  font-weight: 500;
-  line-height: 1.2;
-  letter-spacing: var(--berg-track-label);
-  text-transform: uppercase;
-  color: var(--berg-ink-dim);
-  white-space: nowrap;
-}
-
-.berg-top-center {
-  justify-self: center;
-}
-
-.berg-top-right {
-  justify-self: end;
-  min-width: 0;
+  outline: 2px solid var(--color-accent);
+  outline-offset: -4px;
 }
 
 /* 加载 / 降级：只有文字，浮在画布上 */
 .berg-status {
   position: absolute;
   inset: 0;
-  z-index: 50;
+  z-index: 40;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: var(--berg-space-4);
-  padding: var(--berg-space-6);
-  color: var(--berg-ink-dim);
-  font-size: var(--berg-fs-readout);
-  letter-spacing: var(--berg-track-label);
+  gap: 0.9rem;
+  padding: 1.5rem;
+  color: var(--white-52);
+  font-size: var(--font-sm);
+  letter-spacing: 0.12em;
   text-align: center;
 }
 
+.berg-status-link {
+  color: var(--color-accent-soft);
+  font-size: var(--font-xs);
+  letter-spacing: 0.04em;
+  text-decoration: none;
+}
+
+.berg-status-link:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
 .berg-spinner {
-  width: calc(var(--berg-fs-readout) * 1.4);
-  height: calc(var(--berg-fs-readout) * 1.4);
-  border: var(--berg-hair) solid var(--berg-hairStrong);
-  border-top-color: var(--berg-accent);
+  width: 1.1rem;
+  height: 1.1rem;
+  border: 1px solid var(--white-18);
+  border-top-color: var(--color-accent);
   border-radius: 50%;
-  animation: berg-spin calc(var(--berg-dur-slow) * 2) linear infinite;
+  animation: berg-spin 0.9s linear infinite;
 }
 
 @keyframes berg-spin {
@@ -640,30 +538,42 @@ onBeforeUnmount(() => {
   }
 }
 
-@media (max-width: 640px) {
-  .berg-top {
-    grid-template-columns: 1fr auto;
-    grid-template-areas:
-      'left right'
-      'center center';
-    row-gap: var(--berg-space-3);
-  }
+/* hover 标题：底部居中一行，不遮挡主体 */
+.berg-hover {
+  position: absolute;
+  left: 50%;
+  bottom: calc(1.4rem + env(safe-area-inset-bottom, 0px));
+  z-index: 12;
+  max-width: min(32rem, calc(100vw - 2.4rem));
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transform: translateX(-50%);
+  color: var(--white-85);
+  font-size: var(--font-sm);
+  letter-spacing: 0.02em;
+  pointer-events: none;
+  text-shadow: 0 1px 12px rgba(0, 0, 0, 0.9);
+}
 
-  .berg-id {
-    grid-area: left;
-  }
+/* 仅供读屏 */
+.berg-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
 
-  .berg-top-center {
-    grid-area: center;
-  }
-
-  .berg-top-right {
-    grid-area: right;
-  }
-
-  /* 底部一行的词条出现时让出位置 */
-  .berg-page.is-focused :deep(.berg-row) {
-    opacity: 0;
+@media (max-width: 720px) {
+  .berg-hover {
+    bottom: calc(1rem + env(safe-area-inset-bottom, 0px));
+    font-size: var(--font-xs);
   }
 }
 </style>

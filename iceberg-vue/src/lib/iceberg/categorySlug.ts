@@ -24,7 +24,7 @@ export const CATEGORY_SLUGS: Record<string, string> = {
   '预言・谶纬': 'prophecy',
   '历史疑案・假说': 'historical-mystery',
   '心理・社会现象': 'psycho-social',
-  '神秘内容・物件・现象': 'mystic-object',
+  '奇特内容・物件・现象': 'mystic-object',
   '阴谋论・边缘理论': 'conspiracy',
   '艺术・创作物': 'art-creation',
 }

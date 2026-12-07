@@ -473,7 +473,7 @@ function threeDHtml(): string {
   const total = Object.values(data.tiers).reduce((n, t) => n + (t?.length || 0), 0)
   return `<div class="max-w-3xl mx-auto px-6 py-10 text-white">
     <h1 class="text-2xl font-black tracking-wider">3D 冰山</h1>
-    <p class="mt-3 text-sm leading-7 text-gray-400">Three.js 驱动的 3D 冰山场景，共 ${total} 词条，以类别着色的词条钻石呈现。需要启用 JavaScript 且浏览器支持 WebGL 才能进入完整场景。</p>
+    <p class="mt-3 text-sm leading-7 text-gray-400">Three.js 驱动的 3D 冰山场景，共 ${total} 词条：词条按层级沉入水下，语义相近的彼此靠近，可自由环绕与点击聚焦。需要启用 JavaScript 且浏览器支持 WebGL 才能进入完整场景。</p>
     <p class="mt-4 text-sm"><a href="${base}" class="text-sky-300 hover:text-sky-200">← 返回 2D 冰山图（无需 WebGL）</a></p>
     ${nav()}
   </div>`
@@ -491,7 +491,7 @@ function starsHtml(): string {
 }
 
 export async function prerender({ url }: { url: string }) {
-  // /dive 是 DEV 专用实验页，不参与预渲染与 sitemap
+  // /dive 已并入 /3d（潜航模式移除），不参与预渲染与 sitemap
   const categoryRoutes = CATEGORY_NAMES.map((name) => `/category/${categorySlug(name)}`)
   const baseLinks = new Set(['/home', '/handbook', '/features', '/on-this-day', '/ancient-book', '/stars', '/3d', ...categoryRoutes])
 
@@ -747,7 +747,7 @@ export async function prerender({ url }: { url: string }) {
   }
   if (url === '/3d') {
     const canonical = canonicalUrl('/3d')
-    const desc = `基于 WebGL 三维水下空间构建的 3D 冰山视图，自由潜航并探索分布在 ${TIER_COUNT} 个水深层级中的 ${TOTAL_ITEMS} 条中文怪谈与冷知识词条。`
+    const desc = `基于 WebGL 三维空间构建的 3D 冰山视图：${TOTAL_ITEMS} 条中文怪谈与冷知识词条按 ${TIER_COUNT} 个层级沉入水下，语义相近的词条彼此靠近，可自由环绕、点击聚焦并查看关联脉络。`
     return {
       html: threeDHtml(),
       links: baseLinks,

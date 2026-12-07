@@ -48,6 +48,21 @@ function csvCell(val: unknown): string {
   return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
 }
 
+/**
+ * 找到可用的 Python 解释器。
+ * Windows 上 `python3` 常常是 WindowsApps 的占位符（spawnSync 返回 9009、无 stdout/stderr），
+ * 真正可用的是 `python` 或 `py`；Linux/macOS 上则相反（只有 python3）。
+ * 逐个试 `python3 --version`，取第一个退出码为 0 的；全部失败仍返回 'python3'，
+ * 让后续 spawn 的错误照常暴露，而不是静默吞掉。
+ */
+function resolvePython(): string {
+  for (const cmd of ['python3', 'python', 'py']) {
+    const probe = spawnSync(cmd, ['--version'], { encoding: 'utf-8' })
+    if (probe.status === 0) return cmd
+  }
+  return 'python3'
+}
+
 export function createDevWorkbenchPlugins(
   rootDir: string,
   opts: { onAppendixSaved?: () => void } = {},
@@ -155,7 +170,7 @@ export function createDevWorkbenchPlugins(
                 ]
                 if (body.write) args.push('--write')
 
-                const proc = spawnSync('python3', args, {
+                const proc = spawnSync(resolvePython(), args, {
                   cwd: path.resolve(rootDir, '..'),
                   encoding: 'utf-8',
                 })

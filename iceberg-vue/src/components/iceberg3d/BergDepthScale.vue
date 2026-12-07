@@ -1,65 +1,64 @@
 <script setup lang="ts">
 /**
- * 左侧 · 垂直深度标尺。
+ * 3D 冰山 · 深度标尺（左侧）。
  *
- * 一列 1px 发丝刻度 + 当前读数（等宽、tabular-nums）。刻度带是一条只做 transform 的长带，
- * 读数变化时平滑滚动（可随时被打断）；中间那条强调色发丝线是「当前」。
- * cruise 显示层、dive 显示深度：两者按引擎上报的 underwater（穿水进度 0..1）交叉淡入，不硬切。
+ * 一列 1px 发丝刻度 + 当前层名 + 深度。刻度带只做 transform，读数变化时平滑滚动
+ * （可随时被打断）；中间那条强调色发丝线是「当前」。
+ *
+ * 层级名来自数据（tierOrder），只显示当前注视点所在的那一层；
+ * 读数用等宽数字（tabular-nums），不随数值跳动改变宽度。
  */
 import { computed } from 'vue'
-import type { DiveHud, Iceberg3DMode } from '../../lib/iceberg3d/engine'
+import { depthMeters } from '../../lib/iceberg3d/bergShape'
 import { tierDisplayName } from '../../lib/iceberg/tierDisplay'
-import { useI18n } from '../../lib/useI18n'
-import './berg-hud.css'
 
 const props = defineProps<{
-  mode: Iceberg3DMode
-  hud: DiveHud
+  /** 注视点高度（世界单位，> 0 在水面之上） */
+  lookY: number
+  tierIndex: number
   tierOrder: string[]
   /** 引擎是否已上报过读数（未上报时显示「—」，不编造数值） */
   known: boolean
 }>()
 
-const { t } = useI18n()
+/** 每 20m 一格；-200..400m 覆盖整个可看范围（标尺带只做 transform） */
+const TICKS = Array.from({ length: 31 }, (_, i) => i * 20 - 200)
+/** 每 1m 对应多少 px（1 世界单位 = 2m；刻度间距 20m = TICK_STEP px） */
+const PX_PER_M = 0.3
+const TICK_STEP = 20 * PX_PER_M
+/** 刻度带原点（0m）相对带顶的偏移：带顶是 -200m */
+const ORIGIN = 200 * PX_PER_M
 
-/** 每 10m 一格；0..800m 覆盖整个可潜范围（标尺带只做 transform，不随读数重建 DOM） */
-const TICKS = Array.from({ length: 81 }, (_, i) => i)
-
-/** 0 = 水上，1 = 水下；模式切换途中连续变化 */
-const underwater = computed(() => props.hud.underwater ?? (props.mode === 'dive' ? 1 : 0))
-const depthM = computed(() => Math.max(0, Math.round(props.hud.depthM)))
-const depthText = computed(() => (props.known ? String(depthM.value) : '—'))
+const depthM = computed(() => depthMeters(props.lookY))
 const tierName = computed(() => {
   if (!props.known) return '—'
-  return tierDisplayName(props.tierOrder[props.hud.tierIndex] || '') || '—'
+  return tierDisplayName(props.tierOrder[props.tierIndex] || '') || '—'
 })
 </script>
 
 <template>
-  <div
-    class="berg-scale"
-    :style="{ '--uw': underwater, '--m': known ? depthM : 0 }"
-    :aria-label="t('hudDepth')"
-    role="group"
-  >
+  <div class="berg-scale" role="group" aria-label="深度">
     <div class="berg-scale-window" aria-hidden="true">
-      <div class="berg-scale-strip">
+      <div
+        class="berg-scale-strip"
+        :style="{ transform: `translateY(${known ? -depthM * PX_PER_M : 0}px)` }"
+      >
         <i
-          v-for="i in TICKS"
-          :key="i"
+          v-for="m in TICKS"
+          :key="m"
           class="berg-scale-tick"
-          :class="{ 'is-major': i % 5 === 0 }"
-          :style="{ '--i': i }"
+          :class="{ 'is-major': m % 100 === 0, 'is-water': m === 0 }"
+          :style="{ top: `${ORIGIN + m * PX_PER_M}px` }"
         ></i>
       </div>
       <span class="berg-scale-mark"></span>
     </div>
 
     <div class="berg-scale-read">
-      <span class="berg-scale-depth berg-num" :aria-hidden="underwater < 0.5">
-        {{ depthText }}<em class="berg-scale-unit">m</em>
+      <span class="berg-scale-tier">{{ tierName }}</span>
+      <span class="berg-scale-depth">
+        <b>{{ known ? depthM : '—' }}</b><em>m</em>
       </span>
-      <span class="berg-scale-tier" :aria-hidden="underwater >= 0.5">{{ tierName }}</span>
     </div>
   </div>
 </template>
@@ -67,23 +66,24 @@ const tierName = computed(() => {
 <style scoped>
 .berg-scale {
   position: absolute;
-  left: calc(var(--berg-pad) + env(safe-area-inset-left, 0px));
+  left: calc(1.1rem + env(safe-area-inset-left, 0px));
   top: 50%;
-  z-index: 11;
+  z-index: 15;
   display: flex;
   align-items: center;
-  gap: var(--berg-space-3);
+  gap: 0.7rem;
   transform: translateY(-50%);
   pointer-events: none;
 }
 
 .berg-scale-window {
   position: relative;
-  width: calc(var(--berg-gap) * 1.5);
-  height: var(--berg-scale-h);
+  width: 0.75rem;
+  height: 11rem;
   overflow: hidden;
   /* 两端渐隐：mask 只用 alpha，不参与配色 */
-  mask-image: linear-gradient(to bottom, transparent 0%, black 26%, black 74%, transparent 100%);
+  mask-image: linear-gradient(to bottom, transparent 0%, black 24%, black 76%, transparent 100%);
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, black 24%, black 76%, transparent 100%);
 }
 
 /* 刻度带：0m 对齐窗口中线，读数变化时只动一条 transform */
@@ -92,23 +92,27 @@ const tierName = computed(() => {
   top: 50%;
   left: 0;
   width: 100%;
-  transform: translateY(calc(var(--m) * var(--berg-scale-step) * -1));
-  transition: transform var(--berg-dur-base) var(--berg-ease);
+  transition: transform 0.26s var(--ease-out);
   will-change: transform;
 }
 
 .berg-scale-tick {
   position: absolute;
   left: 0;
-  top: calc(var(--i) * var(--berg-scale-step));
-  width: calc(var(--berg-gap) * 0.5);
-  height: var(--berg-hair);
-  background-color: var(--berg-inkFaint);
+  width: 0.3rem;
+  height: 1px;
+  background-color: var(--white-18);
 }
 
 .berg-scale-tick.is-major {
-  width: var(--berg-gap);
-  background-color: var(--berg-ink-dim);
+  width: 0.55rem;
+  background-color: var(--white-35);
+}
+
+/* 水面：冰蓝，与水面线同色 */
+.berg-scale-tick.is-water {
+  width: 0.75rem;
+  background-color: var(--berg-ice-edge);
 }
 
 /* 「当前」：唯一强调色 */
@@ -116,41 +120,51 @@ const tierName = computed(() => {
   position: absolute;
   top: 50%;
   left: 0;
-  width: calc(var(--berg-gap) * 1.5);
-  height: var(--berg-hair);
-  background-color: var(--berg-accent);
+  width: 0.75rem;
+  height: 1px;
+  background-color: var(--color-accent);
   transform: translateY(-50%);
 }
 
 .berg-scale-read {
-  display: grid;
-  align-items: center;
-  min-width: calc(var(--berg-fs-readout-lg) * 2.4);
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
 }
 
-.berg-scale-depth,
 .berg-scale-tier {
-  grid-area: 1 / 1;
-  transition: opacity var(--berg-dur-fast) var(--berg-ease);
+  font-size: var(--font-xs);
+  letter-spacing: 0.08em;
+  color: var(--white-72);
+  white-space: nowrap;
 }
 
 .berg-scale-depth {
-  font-size: var(--berg-fs-readout-lg);
-  opacity: var(--uw);
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.15rem;
+  color: var(--white-38);
+  font-family: var(--berg-font-mono);
+  font-size: var(--font-micro);
+  font-variant-numeric: tabular-nums;
 }
 
-.berg-scale-unit {
-  margin-left: var(--berg-space-1);
-  font-size: var(--berg-fs-label);
+.berg-scale-depth b {
+  color: var(--white-55);
+  font-weight: 400;
+}
+
+.berg-scale-depth em {
   font-style: normal;
-  color: var(--berg-ink-dim);
 }
 
-.berg-scale-tier {
-  font-size: var(--berg-fs-readout);
-  letter-spacing: var(--berg-track-label);
-  color: var(--berg-ink);
-  white-space: nowrap;
-  opacity: calc(1 - var(--uw));
+@media (max-width: 720px) {
+  .berg-scale {
+    left: calc(0.75rem + env(safe-area-inset-left, 0px));
+  }
+
+  .berg-scale-window {
+    height: 8rem;
+  }
 }
 </style>

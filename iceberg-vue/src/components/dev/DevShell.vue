@@ -24,7 +24,6 @@ const PAGES = [
   { path: '/appendix-edit', label: '副表编辑' },
   { path: '/appendix-tables', label: '整表编辑' },
   { path: '/feedback-review', label: '反馈审核' },
-  { path: '/3d?mode=dive', label: '深潜巡游' },
 ] as const
 
 const isActive = computed(() => (path: string) => route.path === path)

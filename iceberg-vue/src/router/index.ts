@@ -27,8 +27,9 @@ const router = createRouter({
     // 与 3D 冰山同为沉浸式全屏画面。旧路径 /words 保留重定向，老链接不 404。
     { path: '/stars',        component: () => import('../views/WordsView.vue'), meta: { immersive: true } },
     { path: '/words',        redirect: '/stars' },
+    // 3D 冰山：冰山 + 词条星图。潜航模式已移除，旧书签 /dive 与 ?mode=dive 回到本页
     { path: '/3d',           component: () => import('../views/Iceberg3DView.vue'), meta: { immersive: true } },
-    { path: '/dive',         redirect: '/3d?mode=dive' },
+    { path: '/dive',         redirect: '/3d' },
     { path: '/:pathMatch(.*)*', component: () => import('../views/NotFoundView.vue') },
   ],
   // 不配置的话浏览器保持原 scrollY：从长长的分类页滚到底点另一个分类，新页面直接停在
