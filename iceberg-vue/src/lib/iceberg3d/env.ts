@@ -46,13 +46,14 @@ export function depthRatio(y: number): number {
 }
 
 /**
- * 深度调制：越深越蓝越暗（雾更浓、雾色趋向深渊、主光与环境光衰减、光柱减弱）。
- * 颜色仍然只来自 theme 的 PALETTE；k=0 时是恒等变换，保证与预设连续衔接。
+ * 深度调制：越深越暗（雾更浓、雾色趋向深水、主光与环境光衰减）。
+ * 只改亮度与雾，**不引入第二种色相**；颜色仍然只来自 theme 的 PALETTE。
+ * k=0 时是恒等变换，保证与预设连续衔接。
  */
 export function deepenEnv(env: EnvPreset, k: number, out: EnvPreset): EnvPreset {
   const d = Math.min(1, Math.max(0, k))
   out.underwater = env.underwater
-  out.fogColor = mixHex(env.fogColor, PALETTE.abyssDeep, d * 0.5)
+  out.fogColor = mixHex(env.fogColor, PALETTE.waterDeep, d * 0.5)
   out.fogDensity = env.fogDensity * (1 + d * 0.65)
   out.skyTop = env.skyTop
   out.skyHorizon = env.skyHorizon

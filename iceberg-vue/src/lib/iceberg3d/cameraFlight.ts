@@ -1,10 +1,29 @@
 import * as THREE from 'three'
 import type { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
-import { isTweening, killTweensOf, to } from './tween'
 import type { IcebergItem } from '../data'
-import { prefersReducedMotion } from '../motion'
+import { MOTION, type SpringConfig } from './theme'
+import { Spring3, createSpring, isSpringSettled, shortestAngle, snapSpring, stepSpring } from './spring'
+import {
+  CRUISE_BOUNDS,
+  TRANSITION_BOUNDS,
+  bergClearance,
+  constrainCameraPosition,
+  type CameraBounds,
+} from './cameraConstraint'
+import { bergRadiusAt } from './diveLayout'
 
-/** reduced-motion：镜头飞行动画改为瞬移（style 审计动效覆盖） */
+/**
+ * 相机分镜（establish / orbit / descend / lockOn 共用同一套弹簧状态）。
+ *
+ * 关键设计：相机位姿用**柱坐标弹簧**（绕冰轴的角度 / 半径 / 高度）驱动，而不是
+ * 「起点 → 终点」的补间。于是：
+ *  - 角度按最短弧线收敛 → 镜头沿弧线绕过去，不会直线穿过冰体；
+ *  - 任何时刻改目标都保留当前速度 → 可打断、可连续衔接（descend 途中 lockOn 也不会跳帧）；
+ *  - 半径下限 = 冰体表面 + 净空 → 路径永远不穿模；
+ *  - 减弱动效下每帧直接落到终值。
+ *
+ * 纯函数（resolveFocusComposition / resolveFocusDistance）保持不变，供界面与单测复用。
+ */
 
 /** 桌面端右侧面板让位：把目标推离画面中心，最多 76px */
 const DESKTOP_OFFSET_RATIO = 0.07
@@ -12,7 +31,7 @@ const DESKTOP_MAX_OFFSET = 76
 /** 窄屏（与 Iceberg3DView 的底部面板断点一致）：不做横向偏移 */
 const NARROW_WIDTH = 640
 
-/** 聚焦机位距离 = 节点基准缩放 × 该比例（节点几何体半径为 1，世界尺度下的取景比例） */
+/** 聚焦机位距离 = 节点基准缩放 × 该比例 */
 export const FOCUS_DISTANCE_RATIO = 20
 export const FOCUS_DISTANCE_MIN = 12
 export const FOCUS_DISTANCE_MAX = 46
@@ -28,8 +47,7 @@ export interface FocusComposition {
 /**
  * 聚焦构图偏移（纯函数，单测覆盖）。
  *
- * - 底部面板遮挡时（移动端竖屏详情面板从底部升起）：把目标上移到**可见区中心**，
- *   偏移量正好是遮挡高度的一半，否则目标会停在画面正中、被面板盖住；
+ * - 底部面板遮挡时（移动端竖屏详情面板从底部升起）：把目标上移到**可见区中心**；
  * - 侧边面板（桌面）：只把目标微微推向面板对侧，不做完整居中；
  * - 无遮挡：不偏移。
  */
@@ -61,35 +79,38 @@ export interface FocusState {
   tierColor: number
 }
 
-/**
- * 聚焦相机：沿弧线靠近目标，用视锥偏移为详情面板让位（桌面横向、移动端竖直），
- * 并加入方向自适应的克制 Dutch angle。退出时完整恢复水平构图。
- *
- * 终值位姿会经过统一相机约束（不穿模 / 不出当前介质），因此跨介质聚焦时
- * 镜头会停在当前介质一侧、隔着水面看目标，而不是穿到另一种介质里去。
- */
+export interface FlyOptions {
+  /** 弹簧档位：默认 MOTION.springCamera；开场推近用 MOTION.springEstablish */
+  cfg?: SpringConfig
+  /** 终值位姿要满足的介质边界（默认允许跨越水面的过渡边界） */
+  bounds?: CameraBounds
+}
+
 export class CameraFlight {
   isFocusMode = false
+  /** 当前注视点（引擎每帧读它写 lookPoint / controls.target） */
+  readonly look = new THREE.Vector3()
 
-  private preFocusCamPos = new THREE.Vector3()
-  private preFocusTarget = new THREE.Vector3()
-  private tweenObj = { p: 0 }
-  private currentRoll = 0
-  private focusRoll = 0
+  private preFocusPos = new THREE.Vector3()
+  private preFocusLook = new THREE.Vector3()
+  private hasPreFocus = false
 
-  // 补间过程用到的量全部预分配：onUpdate 每帧零 new
-  private startCamPos = new THREE.Vector3()
-  private endCamPos = new THREE.Vector3()
-  private startTarget = new THREE.Vector3()
-  private endTarget = new THREE.Vector3()
-  private side = new THREE.Vector3()
-  private scratch = new THREE.Vector3()
-  private startOffset = { x: 0, y: 0 }
-  private endOffset = { x: 0, y: 0 }
-  private startRoll = 0
-  private arcRadius = 0
+  // 柱坐标位姿弹簧
+  private angle = createSpring(0)
+  private radius = createSpring(200)
+  private height = createSpring(80)
+  private lookSpring = new Spring3()
+  // 构图偏移（像素）与开场视差（弧度）
+  private offsetX = createSpring(0)
+  private offsetY = createSpring(0)
+  private parallax = createSpring(0)
+  private offsetActive = false
+
+  private cfg: SpringConfig = MOTION.springCamera
+  private active = false
   private viewWidth = 1
   private viewHeight = 1
+  private scratch = new THREE.Vector3()
 
   constructor(
     private camera: THREE.PerspectiveCamera,
@@ -97,26 +118,7 @@ export class CameraFlight {
     private container: HTMLElement,
     /** 底部详情面板遮挡的高度（像素）；桌面侧边面板返回 0 */
     private getCoveredHeight: () => number = () => 0,
-    /** 统一相机约束（可选）：把终值位姿投影回当前介质的合法区域 */
-    private constrain?: (pos: THREE.Vector3) => void,
   ) {}
-
-  /** 当前取景偏移；未启用 view offset 时为 0 */
-  private currentOffset(): FocusComposition {
-    const view = this.camera.view
-    if (!view || !view.enabled) return { x: 0, y: 0 }
-    return { x: view.offsetX, y: view.offsetY }
-  }
-
-  /** 按画布尺寸 + 面板遮挡计算目标构图偏移 */
-  private resolveComposition(width: number, height: number): FocusComposition {
-    return resolveFocusComposition(width, height, this.getCoveredHeight())
-  }
-
-  private applyRoll(roll: number) {
-    this.currentRoll = roll
-    if (Math.abs(roll) > 0.00001) this.camera.rotateZ(roll)
-  }
 
   private measure(): { width: number; height: number } {
     const rect = this.container.getBoundingClientRect()
@@ -125,155 +127,200 @@ export class CameraFlight {
     return rect
   }
 
-  /** 聚焦：从任意位置沿弧线飞入目标。 */
-  focus(target: FocusState) {
+  private resolveComposition(width: number, height: number): FocusComposition {
+    return resolveFocusComposition(width, height, this.getCoveredHeight())
+  }
+
+  /** 立即落位（初始化 / 减弱动效 / 交接给 OrbitControls 之前） */
+  snapTo(pos: THREE.Vector3, look: THREE.Vector3): void {
+    snapSpring(this.angle, Math.atan2(pos.z, pos.x))
+    snapSpring(this.radius, Math.hypot(pos.x, pos.z))
+    snapSpring(this.height, pos.y)
+    this.lookSpring.snap(look.x, look.y, look.z)
+    this.look.copy(look)
+    this.active = false
+    this.applyPose()
+  }
+
+  /**
+   * 飞向目标位姿（可随时打断：只改目标，速度保留）。
+   * 角度按最短弧线收敛，半径下限保证不穿模。
+   */
+  flyTo(pos: THREE.Vector3, look: THREE.Vector3, opts: FlyOptions = {}): void {
+    this.cfg = opts.cfg ?? MOTION.springCamera
+    // 终值必须落在目标介质的合法区域内；飞行途中用允许跨越水面的过渡边界
+    this.scratch.copy(pos)
+    constrainCameraPosition(this.scratch, opts.bounds ?? TRANSITION_BOUNDS)
+
+    const targetAngle = Math.atan2(this.scratch.z, this.scratch.x)
+    this.angle.target = this.angle.value + shortestAngle(this.angle.value, targetAngle)
+    this.radius.target = Math.hypot(this.scratch.x, this.scratch.z)
+    this.height.target = this.scratch.y
+    this.lookSpring.retarget(look.x, look.y, look.z)
+    this.active = true
+  }
+
+  /** 打断飞行：位姿弹簧停在当前值（保留构图偏移），把镜头交还给调用方 */
+  interrupt(): void {
+    this.active = false
+    snapSpring(this.angle, this.angle.value)
+    snapSpring(this.radius, this.radius.value)
+    snapSpring(this.height, this.height.value)
+    snapSpring(this.parallax, this.parallax.value)
+    this.lookSpring.snap(this.lookSpring.x.value, this.lookSpring.y.value, this.lookSpring.z.value)
+  }
+
+  /** 开场视差：给角度弹簧叠加一个会自己收敛到 0 的偏移（弧度） */
+  setParallax(radians: number): void {
+    snapSpring(this.parallax, radians)
+    this.parallax.target = 0
+    this.active = true
+  }
+
+  /** lockOn：从冰山外侧沿最短弧线靠近目标，并让出详情面板的位置 */
+  focus(target: FocusState): void {
     if (!this.isFocusMode) {
-      this.preFocusCamPos.copy(this.camera.position)
-      this.preFocusTarget.copy(this.controls.target)
+      this.preFocusPos.copy(this.camera.position)
+      this.preFocusLook.copy(this.look)
+      this.hasPreFocus = true
     }
     this.isFocusMode = true
     this.controls.enabled = false
 
-    this.endTarget.copy(target.worldPos)
-    this.startCamPos.copy(this.camera.position)
-    this.startTarget.copy(this.controls.target)
-    const startOffset = this.currentOffset()
-    this.startOffset.x = startOffset.x
-    this.startOffset.y = startOffset.y
-    this.startRoll = this.currentRoll
-
     const { width, height } = this.measure()
     const distance = resolveFocusDistance(target.baseScale, width)
 
-    // 从冰山外侧观察目标，并略微抬高机位以保留空间纵深。
-    this.scratch.copy(this.endTarget)
+    // 从冰山外侧观察目标，并略微抬高机位以保留空间纵深
+    this.scratch.copy(target.worldPos)
     if (this.scratch.lengthSq() === 0) this.scratch.set(0, 0, 1)
     this.scratch.normalize()
-    this.endCamPos.copy(this.endTarget).addScaledVector(this.scratch, distance)
-    this.endCamPos.y += distance * 0.28
-    this.constrain?.(this.endCamPos)
+    const endPos = this.scratch.multiplyScalar(distance).add(target.worldPos)
+    endPos.y += distance * 0.28
 
-    const endOffset = this.resolveComposition(width, height)
-    this.endOffset.x = endOffset.x
-    this.endOffset.y = endOffset.y
-    const rollDirection = this.endTarget.x >= 0 ? -1 : 1
-    this.focusRoll = THREE.MathUtils.degToRad(5.2) * rollDirection
+    this.flyTo(endPos, target.worldPos, { cfg: MOTION.springCamera, bounds: CRUISE_BOUNDS })
 
-    // 非直线飞入：横向弧线和轻微抬升让镜头靠近过程更自然。
-    this.scratch.subVectors(this.endCamPos, this.startCamPos)
-    const dirLength = this.scratch.length()
-    if (dirLength > 1e-4) this.scratch.multiplyScalar(1 / dirLength)
-    this.side.crossVectors(this.scratch, THREE.Object3D.DEFAULT_UP).normalize()
-    this.arcRadius = dirLength * 0.18
-
-    killTweensOf(this.tweenObj)
-    this.tweenObj.p = 0
-    to(this.tweenObj, {
-      p: 1,
-      duration: prefersReducedMotion() ? 0.01 : 1.25,
-      ease: 'power3.inOut',
-      onUpdate: () => {
-        const p = this.tweenObj.p
-        const easedRoll = THREE.MathUtils.smoothstep(p, 0.18, 1)
-        const arc = Math.sin(p * Math.PI)
-        this.camera.position.lerpVectors(this.startCamPos, this.endCamPos, p)
-        this.camera.position.addScaledVector(this.side, arc * this.arcRadius)
-        this.camera.position.y += arc * this.arcRadius * 0.45
-        this.controls.target.lerpVectors(this.startTarget, this.endTarget, p)
-        this.camera.lookAt(this.controls.target)
-        this.applyRoll(THREE.MathUtils.lerp(this.startRoll, this.focusRoll, easedRoll))
-        this.camera.setViewOffset(
-          this.viewWidth,
-          this.viewHeight,
-          THREE.MathUtils.lerp(this.startOffset.x, this.endOffset.x, p),
-          THREE.MathUtils.lerp(this.startOffset.y, this.endOffset.y, p),
-          this.viewWidth,
-          this.viewHeight,
-        )
-      },
-      onComplete: () => {
-        this.controls.enabled = true
-        this.controls.update()
-        this.applyFocusRoll()
-      },
-    })
+    const offset = this.resolveComposition(width, height)
+    this.offsetX.target = offset.x
+    this.offsetY.target = offset.y
+    this.offsetActive = true
   }
 
-  /** 退出聚焦：沿平滑路径飞回，并同步撤销偏移与镜头倾斜。 */
-  exit() {
+  /** 退出聚焦：沿弧线飞回聚焦前的机位，构图偏移同步收回 */
+  exit(): void {
     if (!this.isFocusMode) return
     this.isFocusMode = false
     this.controls.enabled = false
-
-    this.startCamPos.copy(this.camera.position)
-    this.startTarget.copy(this.controls.target)
-    const startOffset = this.currentOffset()
-    this.startOffset.x = startOffset.x
-    this.startOffset.y = startOffset.y
-    this.startRoll = this.currentRoll
-    this.endCamPos.copy(this.preFocusCamPos)
-    this.endTarget.copy(this.preFocusTarget)
-    this.constrain?.(this.endCamPos)
-    this.measure()
-
-    killTweensOf(this.tweenObj)
-    this.tweenObj.p = 0
-    to(this.tweenObj, {
-      p: 1,
-      duration: prefersReducedMotion() ? 0.01 : 1.05,
-      ease: 'power3.inOut',
-      onUpdate: () => {
-        const p = this.tweenObj.p
-        this.camera.position.lerpVectors(this.startCamPos, this.endCamPos, p)
-        this.controls.target.lerpVectors(this.startTarget, this.endTarget, p)
-        this.camera.lookAt(this.controls.target)
-        this.applyRoll(THREE.MathUtils.lerp(this.startRoll, 0, p))
-        this.camera.setViewOffset(
-          this.viewWidth,
-          this.viewHeight,
-          this.startOffset.x * (1 - p),
-          this.startOffset.y * (1 - p),
-          this.viewWidth,
-          this.viewHeight,
-        )
-      },
-      onComplete: () => {
-        this.currentRoll = 0
-        this.focusRoll = 0
-        this.camera.clearViewOffset()
-        this.controls.enabled = true
-        this.controls.update()
-      },
-    })
+    if (this.hasPreFocus) this.flyTo(this.preFocusPos, this.preFocusLook, { bounds: CRUISE_BOUNDS })
+    this.offsetX.target = 0
+    this.offsetY.target = 0
+    this.offsetActive = true
   }
 
-  /** OrbitControls.update() 会重建相机朝向；聚焦态每次更新后重新施加 roll。 */
-  applyFocusRoll() {
-    if (!this.isFocusMode || this.isFlying()) return
-    this.camera.rotateZ(this.focusRoll)
-    this.currentRoll = this.focusRoll
+  /** 每帧推进（引擎调用）。减弱动效下直落终值。 */
+  update(dt: number, reducedMotion: boolean): void {
+    if (!this.active && !this.offsetActive) return
+    if (reducedMotion) {
+      if (this.active) {
+        snapSpring(this.angle, this.angle.target)
+        snapSpring(this.radius, this.radius.target)
+        snapSpring(this.height, this.height.target)
+        snapSpring(this.parallax, 0)
+        this.lookSpring.snap(this.lookSpring.x.target, this.lookSpring.y.target, this.lookSpring.z.target)
+        this.active = false
+        this.applyPose()
+      }
+      snapSpring(this.offsetX, this.offsetX.target)
+      snapSpring(this.offsetY, this.offsetY.target)
+      this.applyOffsets()
+      this.finishOffsets()
+      return
+    }
+
+    if (this.active) {
+      stepSpring(this.angle, this.cfg, dt)
+      stepSpring(this.radius, this.cfg, dt)
+      stepSpring(this.height, this.cfg, dt)
+      stepSpring(this.parallax, this.cfg, dt)
+      this.lookSpring.step(this.cfg, dt)
+      this.applyPose()
+
+      this.active =
+        !isSpringSettled(this.angle, 1e-4) ||
+        !isSpringSettled(this.radius, 1e-3) ||
+        !isSpringSettled(this.height, 1e-3) ||
+        !this.lookSpring.settled() ||
+        !isSpringSettled(this.parallax, 1e-5)
+    }
+
+    if (this.offsetActive) {
+      stepSpring(this.offsetX, MOTION.spring, dt)
+      stepSpring(this.offsetY, MOTION.spring, dt)
+      this.applyOffsets()
+      this.finishOffsets()
+    }
   }
 
-  /** resize 后恢复构图偏移（含移动端竖直让位）和 Dutch angle。 */
-  restoreFocusComposition() {
-    if (!this.isFocusMode || this.isFlying()) return
+  /** 把位姿弹簧写进相机 */
+  private applyPose(): void {
+    const angle = this.angle.value + this.parallax.value
+    const y = this.height.value
+    const minRadius = bergRadiusAt(y) + bergClearance(y)
+    const radius = Math.max(minRadius, this.radius.value)
+    this.camera.position.set(Math.cos(angle) * radius, y, Math.sin(angle) * radius)
+    constrainCameraPosition(this.camera.position, TRANSITION_BOUNDS)
+
+    this.look.set(this.lookSpring.x.value, this.lookSpring.y.value, this.lookSpring.z.value)
+    this.camera.lookAt(this.look)
+  }
+
+  /** 把构图偏移写进相机（面板让位） */
+  private applyOffsets(): void {
+    const ox = this.offsetX.value
+    const oy = this.offsetY.value
+    if (Math.abs(ox) > 0.01 || Math.abs(oy) > 0.01) {
+      this.camera.setViewOffset(this.viewWidth, this.viewHeight, ox, oy, this.viewWidth, this.viewHeight)
+    } else {
+      this.camera.clearViewOffset()
+    }
+  }
+
+  private finishOffsets(): void {
+    if (!this.offsetActive) return
+    if (isSpringSettled(this.offsetX) && isSpringSettled(this.offsetY)) {
+      this.applyOffsets()
+      this.offsetActive = false
+    }
+  }
+
+  /** 构图偏移是否还在变化（引擎据此判断要不要出图） */
+  isComposing(): boolean {
+    return this.offsetActive
+  }
+
+  /** resize 后恢复构图偏移（移动端竖直让位 / 桌面横向让位） */
+  restoreFocusComposition(): void {
+    if (!this.isFocusMode) return
     const { width, height } = this.container.getBoundingClientRect()
-    const offset = this.resolveComposition(width, height)
-    if (offset.x === 0 && offset.y === 0) this.camera.clearViewOffset()
-    else this.camera.setViewOffset(width, height, offset.x, offset.y, width, height)
-    this.camera.lookAt(this.controls.target)
-    this.applyFocusRoll()
+    this.viewWidth = Math.max(1, width)
+    this.viewHeight = Math.max(1, height)
+    const offset = this.resolveComposition(this.viewWidth, this.viewHeight)
+    this.offsetX.target = offset.x
+    this.offsetY.target = offset.y
+    this.offsetActive = true
   }
 
   isFlying(): boolean {
-    return isTweening(this.tweenObj)
+    return this.active
   }
 
-  /** 清理：杀 tween、清偏移、恢复水平镜头与控制器。 */
-  kill() {
-    killTweensOf(this.tweenObj)
-    this.currentRoll = 0
-    this.focusRoll = 0
+  /** 清理：停止弹簧、清构图偏移、把控制器交还给引擎 */
+  kill(): void {
+    this.active = false
+    this.offsetActive = false
+    this.isFocusMode = false
+    snapSpring(this.offsetX, 0)
+    snapSpring(this.offsetY, 0)
+    snapSpring(this.parallax, 0)
     this.camera.clearViewOffset()
     this.controls.enabled = true
   }

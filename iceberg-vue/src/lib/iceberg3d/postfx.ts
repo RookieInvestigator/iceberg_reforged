@@ -15,6 +15,10 @@ import { FullScreenQuad, Pass } from 'three/examples/jsm/postprocessing/Pass.js'
 
 /** 后处理分辨率上限：不超过 DPR 1.5（集显 60fps 预算） */
 export const MAX_POST_PIXEL_RATIO = 1.5
+/** 克制上限：Bloom 只让高光轻微溢出，颗粒与暗角只做极轻的收边 */
+export const MAX_BLOOM_STRENGTH = 0.2
+export const MAX_GRAIN = 0.022
+export const MAX_VIGNETTE = 0.22
 
 const GRADE_VERTEX = /* glsl */ `
   precision highp float;
@@ -153,8 +157,8 @@ export function createPostChain(opts: PostChainOptions): PostChain {
 
   let bloomPass: UnrealBloomPass | null = null
   if (opts.bloom) {
-    // 阈值高：只吃高光与发光节点（NEW / Hover / 聚焦环），不把整片冰面糊成一片光
-    bloomPass = new UnrealBloomPass(new THREE.Vector2(opts.width, opts.height), 0.5, 0.55, 0.85)
+    // 阈值高、半径小：只吃高光（冰体亮面 / 强调色环），不把整片画面糊成一片光
+    bloomPass = new UnrealBloomPass(new THREE.Vector2(opts.width, opts.height), 0.16, 0.4, 0.9)
     composer.addPass(bloomPass)
   }
 
@@ -171,9 +175,9 @@ export function createPostChain(opts: PostChainOptions): PostChain {
       resolution.set(Math.max(1, width), Math.max(1, height))
     },
     setGrade(bloomStrength: number, vignette: number, grain: number, exposure: number) {
-      if (bloomPass) bloomPass.strength = bloomStrength
-      gradePass.uniforms.uVignette.value = vignette
-      gradePass.uniforms.uGrain.value = grain
+      if (bloomPass) bloomPass.strength = Math.min(MAX_BLOOM_STRENGTH, Math.max(0, bloomStrength))
+      gradePass.uniforms.uVignette.value = Math.min(MAX_VIGNETTE, Math.max(0, vignette))
+      gradePass.uniforms.uGrain.value = Math.min(MAX_GRAIN, Math.max(0, grain))
       gradePass.uniforms.toneMappingExposure.value = exposure
     },
     setSeed(seed: number) {

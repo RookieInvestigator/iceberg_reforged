@@ -1,26 +1,36 @@
 <script setup lang="ts">
 /**
- * 右上动作簇：声呐（仅潜航，有接触目标时才可用）+ 随机词条 + 键盘快捷键提示。
+ * 右上 · 动作与提示：声呐触发（仅潜航，有接触目标时才可用）+ 随机词条 + 极小的快捷键提示。
  *
- * 声呐命中用琥珀（唯一强调色），其余保持冰青 / 深渊蓝黑。
+ * 全部是纯文字：没有底板、没有边框。声呐锁定的目标名用唯一强调色（当前 / 锁定）。
  */
-import { Radar, Shuffle } from '@lucide/vue'
+import { computed } from 'vue'
 import type { DiveHud, Iceberg3DMode } from '../../lib/iceberg3d/engine'
 import { useI18n } from '../../lib/useI18n'
 import './berg-hud.css'
 
-defineProps<{
+const props = defineProps<{
   mode: Iceberg3DMode
   hud: DiveHud
   /** 画布容器当前是否持有键盘焦点（决定提示是「快捷键」还是「点击画面启用」） */
   canvasFocused: boolean
   /** 触屏不显示键盘提示 */
   showKeys: boolean
+  /** 触屏巡航提示（只出现一次，5s 后自动收起） */
+  touchHint: boolean
 }>()
 
 const emit = defineEmits<{ (e: 'sonar'): void; (e: 'random'): void }>()
 
 const { t } = useI18n()
+
+const hint = computed(() => {
+  if (props.mode === 'dive') {
+    if (!props.showKeys) return ''
+    return props.canvasFocused ? t('diveHint') : t('diveFocusHint')
+  }
+  return props.touchHint ? t('touch3dHint') : ''
+})
 </script>
 
 <template>
@@ -29,31 +39,20 @@ const { t } = useI18n()
       <button
         v-if="mode === 'dive'"
         type="button"
-        class="berg-btn"
-        :class="{ 'is-accent': !!hud.sonarTitle }"
+        class="berg-text-btn"
+        :class="{ 'is-target': !!hud.sonarTitle }"
         :disabled="!hud.sonarTitle"
         @click="emit('sonar')"
       >
-        <Radar :size="14" :stroke-width="1.9" aria-hidden="true" />
-        <span class="berg-actions-sonar">{{ hud.sonarTitle || t('diveNoSonar') }}</span>
-        <span v-if="hud.sonarDistM !== null" class="berg-unit">{{ hud.sonarDistM }}m</span>
+        <span>{{ t('hudSonar') }}</span>
+        <span class="berg-actions-target">{{ hud.sonarTitle || t('diveNoSonar') }}</span>
+        <span v-if="hud.sonarDistM !== null" class="berg-num berg-actions-dist">{{ hud.sonarDistM }}m</span>
       </button>
 
-      <button
-        type="button"
-        class="berg-btn"
-        :aria-label="t('randomEntry')"
-        :title="t('randomEntry')"
-        @click="emit('random')"
-      >
-        <Shuffle :size="14" :stroke-width="1.9" aria-hidden="true" />
-        <span class="berg-actions-text">{{ t('randomEntry') }}</span>
-      </button>
+      <button type="button" class="berg-text-btn" @click="emit('random')">{{ t('randomEntry') }}</button>
     </div>
 
-    <p v-if="mode === 'dive' && showKeys" class="berg-actions-hint berg-label">
-      {{ canvasFocused ? t('diveHint') : t('diveFocusHint') }}
-    </p>
+    <p v-if="hint" class="berg-hint berg-actions-hint">{{ hint }}</p>
   </div>
 </template>
 
@@ -68,33 +67,44 @@ const { t } = useI18n()
 
 .berg-actions-row {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   justify-content: flex-end;
-  gap: var(--berg-space-2);
+  gap: var(--berg-space-4);
   min-width: 0;
 }
 
-.berg-actions-sonar {
-  max-width: calc(var(--berg-readout) * 9);
+.berg-actions-target {
+  max-width: calc(var(--berg-fs-readout) * 9);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
+/* 声呐锁定目标：唯一强调色 */
+.berg-actions-target,
+.berg-actions-dist {
+  color: var(--berg-ink-dim);
+  transition: color var(--berg-dur-fast) var(--berg-ease);
+}
+
+.berg-text-btn.is-target .berg-actions-target,
+.berg-text-btn.is-target .berg-actions-dist {
+  color: var(--berg-accent);
+}
+
+.berg-actions-dist {
+  font-size: var(--berg-fs-label);
+}
+
 .berg-actions-hint {
-  margin: 0;
-  max-width: calc(var(--berg-readout) * 15);
+  max-width: calc(var(--berg-fs-readout) * 16);
   text-align: right;
   white-space: normal;
 }
 
 @media (max-width: 768px) {
-  .berg-actions-text {
-    display: none;
-  }
-
-  .berg-actions-sonar {
-    max-width: calc(var(--berg-readout) * 5);
+  .berg-actions-target {
+    max-width: calc(var(--berg-fs-readout) * 5);
   }
 }
 </style>

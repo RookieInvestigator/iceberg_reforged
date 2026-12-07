@@ -3,14 +3,13 @@
  * 3D 冰山 / 潜航 —— 界面层。
  *
  * 3D 核心（lib/iceberg3d）是「同一座冰山，两种介质」：cruise 与 dive 共用同一场景 / 相机 /
- * 后处理链，setMode() 只是让相机穿过水面。这里只负责浮在画布上的界面：
- *   左上 返回 + 标题 · 顶部居中 模式分段控件 · 右上 声呐 / 随机词条 / 快捷键提示 ·
- *   左下 仪表簇（罗盘 + 层级阶梯 + 深度 / 航速） · 右下 聚焦词条卡（移动端为底部抽屉）·
- *   潜航 + 触屏时的触控板。
+ * 后处理链，setMode() 只是让相机穿过水面。这里只负责浮在画布上的界面（无面板、无边框、
+ * 无背景色块，信息靠留白 / 字重 / 字号 / 透明度分层）：
+ *   左上 返回 + 标题 · 顶部居中 模式切换 · 右上 声呐 / 随机词条 / 快捷键提示 ·
+ *   左侧 垂直深度标尺 · 底部 单行读数 · 右下 聚焦词条 · 潜航 + 触屏时的触控板。
  * 颜色 / 字号 / 圆角 / 间距 / 时长全部来自 lib/iceberg3d/theme.ts（cssVars() → --berg-*）。
  */
 import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from 'vue'
-import { ArrowLeft } from '@lucide/vue'
 import { useRoute, useRouter } from 'vue-router'
 import type { QuoteStyle } from '../lib/data'
 import {
@@ -29,9 +28,10 @@ import { tierDisplayName } from '../lib/iceberg/tierDisplay'
 import { quoteStyle } from '../lib/settingsStore'
 import { useI18n } from '../lib/useI18n'
 import { reportError } from '../lib/report'
-import BergFocusCard from '../components/iceberg3d/BergFocusCard.vue'
-import BergGaugeCluster from '../components/iceberg3d/BergGaugeCluster.vue'
+import BergDepthScale from '../components/iceberg3d/BergDepthScale.vue'
+import BergFocusEntry from '../components/iceberg3d/BergFocusEntry.vue'
 import BergModeSwitch from '../components/iceberg3d/BergModeSwitch.vue'
+import BergReadoutRow from '../components/iceberg3d/BergReadoutRow.vue'
 import BergTopActions from '../components/iceberg3d/BergTopActions.vue'
 import BergTouchPad from '../components/iceberg3d/BergTouchPad.vue'
 import '../components/iceberg3d/berg-hud.css'
@@ -51,7 +51,7 @@ const webglUnavailable = ref(false)
 const selectedEntry = ref<FocusState | null>(null)
 const mode = ref<Iceberg3DMode>(route.query[MODE_KEY] === 'dive' ? 'dive' : 'cruise')
 const tierOrder = ref<string[]>([])
-/** 引擎是否已上报过仪表读数（cruise 下引擎只在聚焦 / 切模式时上报） */
+/** 引擎是否已上报过仪表读数（未上报时读数显示「—」，不编造数值） */
 const hasHud = ref(false)
 const canvasFocused = ref(false)
 const diveHud = ref<DiveHud>({
@@ -64,6 +64,9 @@ const diveHud = ref<DiveHud>({
   headingDeg: 0,
   lockedId: null,
 })
+
+/** 仪表只在引擎就绪后出现 */
+const hudReady = computed(() => !isLoading.value && !webglUnavailable.value)
 
 let engine: Iceberg3DEngine | null = null
 let disposed = false
@@ -100,6 +103,7 @@ const isCoarse = ref(false)
 
 function dismissTouchHint() {
   window.clearTimeout(hintTimer)
+  hintTimer = 0
   showTouchHint.value = false
   try { localStorage.setItem(HINT_KEY, '1') } catch {}
 }
@@ -187,6 +191,57 @@ watch(
   },
 )
 
+// ── 仪表播报：独立隐藏 status，节流到最多 4s 一次，且只在摘要真的变了才更新 ──
+const ANNOUNCE_INTERVAL = 4000
+const liveText = ref('')
+let announceTimer = 0
+let lastDigest = ''
+
+function composeSummary(): string {
+  const hud = diveHud.value
+  const tier = `${t('hudTier')} ${tierDisplayName(tierOrder.value[hud.tierIndex] || '')}`
+  if (mode.value === 'dive') {
+    return `${t('hudDepth')} ${hud.depthM} m · ${tier} · ${t('hudSpeed')} ${hud.speedKn} kn`
+  }
+  const heading =
+    hasHud.value && hud.headingDeg !== undefined
+      ? `${t('hudHeading')} ${Math.round(hud.headingDeg)}°`
+      : t('hudHeading')
+  return `${heading} · ${tier}`
+}
+
+function flushAnnouncement() {
+  announceTimer = 0
+  const hud = diveHud.value
+  // 深度按 5m 分桶、航速只分「动 / 静」，避免微小抖动触发播报
+  const digest = [
+    mode.value,
+    Math.round(hud.depthM / 5),
+    hud.tierIndex,
+    hud.speedKn > 0 ? 1 : 0,
+    hud.lockedId ? 1 : 0,
+    hasHud.value ? 1 : 0,
+  ].join('|')
+  if (digest === lastDigest) return
+  lastDigest = digest
+  liveText.value = composeSummary()
+}
+
+watch(
+  () => [
+    mode.value,
+    diveHud.value.depthM,
+    diveHud.value.tierIndex,
+    diveHud.value.speedKn,
+    diveHud.value.lockedId,
+    hasHud.value,
+  ],
+  () => {
+    if (!announceTimer) announceTimer = window.setTimeout(flushAnnouncement, ANNOUNCE_INTERVAL)
+  },
+  { immediate: true },
+)
+
 // ── 潜航键盘操控：只在画布容器持有焦点时接管 ──
 /** 不在 window 上 preventDefault：容器失焦时方向键 / 空格照常归页面与读屏 */
 const DIVE_KEYS = new Set([
@@ -243,11 +298,11 @@ function focusCanvas() {
   containerRef.value?.focus({ preventScroll: true })
 }
 
-/** Esc 关闭词条卡：挂在页面根上（只在焦点位于本页内时生效，不吞全局按键） */
+/** Esc 关闭词条：挂在页面根上（只在焦点位于本页内时生效，不吞全局按键） */
 function onRootKeydown(e: KeyboardEvent) {
   if (e.key !== 'Escape' || !selectedEntry.value) return
   e.preventDefault()
-  engine?.focusById(null)
+  closeFocus()
 }
 
 function onWindowBlur() {
@@ -383,6 +438,7 @@ onDeactivated(() => {
 onBeforeUnmount(() => {
   disposed = true
   window.clearTimeout(hintTimer)
+  window.clearTimeout(announceTimer)
   unbindListeners()
   engine?.dispose()
   engine = null
@@ -392,21 +448,10 @@ onBeforeUnmount(() => {
 <template>
   <div
     class="berg-page"
-    :class="[mode === 'dive' ? 'is-dive' : 'is-cruise', { 'is-focused': !!selectedEntry }]"
+    :class="[`is-${mode}`, { 'is-focused': !!selectedEntry }]"
     :style="themeVars"
     @keydown="onRootKeydown"
   >
-    <h1 class="berg-sr-only">{{ t('homeCta2Title') }}</h1>
-
-    <div v-if="isLoading" class="berg-status" role="status" aria-live="polite">
-      <span class="berg-spinner" aria-hidden="true"></span>
-      <span>{{ t('loading3d') }}</span>
-    </div>
-    <div v-else-if="webglUnavailable" class="berg-status" role="alert">
-      <span>{{ t('webglUnsupported') }}</span>
-      <router-link to="/home" class="berg-btn">{{ t('backToHome') }}</router-link>
-    </div>
-
     <!-- 画布容器：可聚焦，持有焦点时才接管潜航键盘 -->
     <div
       ref="containerRef"
@@ -422,23 +467,33 @@ onBeforeUnmount(() => {
       @keyup="onCanvasKeyUp"
     ></div>
 
-    <header class="berg-topbar">
-      <div class="berg-topbar-left">
-        <router-link to="/home" class="berg-btn">
-          <ArrowLeft :size="14" :stroke-width="2" aria-hidden="true" />
+    <div v-if="isLoading" class="berg-status" role="status" aria-live="polite">
+      <span class="berg-spinner" aria-hidden="true"></span>
+      <span>{{ t('loading3d') }}</span>
+    </div>
+    <div v-else-if="webglUnavailable" class="berg-status" role="alert">
+      <span>{{ t('webglUnsupported') }}</span>
+      <router-link to="/home" class="berg-line-btn">{{ t('backToHome') }}</router-link>
+    </div>
+
+    <header class="berg-top">
+      <div class="berg-id">
+        <router-link to="/home" class="berg-text-btn">
+          <span aria-hidden="true">←</span>
           <span>{{ t('backToHome') }}</span>
         </router-link>
-        <span class="berg-title">{{ t('homeCta2Title') }}</span>
+        <h1 class="berg-id-title">{{ t('homeCta2Title') }}</h1>
       </div>
 
-      <BergModeSwitch class="berg-topbar-center" :mode="mode" @change="switchMode" />
+      <BergModeSwitch class="berg-top-center" :mode="mode" @change="switchMode" />
 
       <BergTopActions
-        class="berg-topbar-right"
+        class="berg-top-right"
         :mode="mode"
         :hud="diveHud"
         :canvas-focused="canvasFocused"
         :show-keys="!isCoarse"
+        :touch-hint="showTouchHint && isCoarse"
         @sonar="openSonar"
         @random="pickRandom"
       />
@@ -446,8 +501,16 @@ onBeforeUnmount(() => {
 
     <p v-if="mode === 'dive'" id="berg-canvas-hint" class="berg-sr-only">{{ t('diveHint') }}</p>
 
-    <BergGaugeCluster
-      v-if="!isLoading && !webglUnavailable"
+    <BergDepthScale
+      v-if="hudReady"
+      :mode="mode"
+      :hud="diveHud"
+      :tier-order="tierOrder"
+      :known="hasHud"
+    />
+
+    <BergReadoutRow
+      v-if="hudReady"
       :mode="mode"
       :hud="diveHud"
       :tier-order="tierOrder"
@@ -455,20 +518,18 @@ onBeforeUnmount(() => {
     />
 
     <BergTouchPad
-      v-if="mode === 'dive' && !isLoading && !webglUnavailable && !selectedEntry"
+      v-if="mode === 'dive' && hudReady && !selectedEntry"
       @axis="setTouchInput"
     />
 
-    <div v-if="showTouchHint && mode === 'cruise'" class="berg-hint berg-frame berg-label" aria-hidden="true">
-      {{ t('touch3dHint') }}
-    </div>
-
-    <BergFocusCard
+    <BergFocusEntry
       :entry="selectedEntry"
       :tier-label="selectedTierLabel"
       :hydrating="selectedHydrating"
-      @close="closeFocus"
     />
+
+    <!-- 仪表播报：视觉读数 8Hz 变化，这里节流到最多 4s 一次 -->
+    <p class="berg-sr-only" role="status" aria-live="polite" aria-atomic="true">{{ liveText }}</p>
   </div>
 </template>
 
@@ -477,8 +538,8 @@ onBeforeUnmount(() => {
   position: fixed;
   inset: 0;
   overflow: hidden;
-  background-color: var(--berg-abyssDeep);
-  color: var(--berg-text);
+  background-color: var(--berg-bg);
+  color: var(--berg-ink);
   font-family: var(--berg-font-sans);
   -webkit-font-smoothing: antialiased;
 }
@@ -492,11 +553,11 @@ onBeforeUnmount(() => {
 }
 
 .berg-page .berg-canvas:focus-visible {
-  outline: calc(var(--berg-stroke) * 2) solid var(--berg-beam);
-  outline-offset: calc(var(--berg-stroke) * -6);
+  outline: calc(var(--berg-hair) * 2) solid var(--berg-accent);
+  outline-offset: calc(var(--berg-hair) * -6);
 }
 
-.berg-topbar {
+.berg-top {
   position: absolute;
   top: 0;
   left: 0;
@@ -507,43 +568,47 @@ onBeforeUnmount(() => {
   align-items: start;
   gap: var(--berg-space-4);
   padding:
-    calc(var(--berg-space-4) + env(safe-area-inset-top, 0px))
-    calc(var(--berg-space-4) + env(safe-area-inset-right, 0px))
+    calc(var(--berg-pad) + env(safe-area-inset-top, 0px))
+    calc(var(--berg-pad) + env(safe-area-inset-right, 0px))
     0
-    calc(var(--berg-space-4) + env(safe-area-inset-left, 0px));
+    calc(var(--berg-pad) + env(safe-area-inset-left, 0px));
   pointer-events: none;
 }
 
-.berg-topbar > * {
+.berg-top > * {
   pointer-events: auto;
 }
 
-.berg-topbar-left {
+.berg-id {
   justify-self: start;
   display: flex;
-  align-items: center;
-  gap: var(--berg-space-3);
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--berg-space-1);
   min-width: 0;
 }
 
-.berg-topbar-center {
-  justify-self: center;
-}
-
-.berg-topbar-right {
-  justify-self: end;
-  min-width: 0;
-}
-
-.berg-title {
-  font-size: var(--berg-label);
+.berg-id-title {
+  margin: 0;
+  font-size: var(--berg-fs-label);
+  font-weight: 500;
   line-height: 1.2;
-  letter-spacing: var(--berg-track);
+  letter-spacing: var(--berg-track-label);
   text-transform: uppercase;
   color: var(--berg-ink-dim);
   white-space: nowrap;
 }
 
+.berg-top-center {
+  justify-self: center;
+}
+
+.berg-top-right {
+  justify-self: end;
+  min-width: 0;
+}
+
+/* 加载 / 降级：只有文字，浮在画布上 */
 .berg-status {
   position: absolute;
   inset: 0;
@@ -554,49 +619,29 @@ onBeforeUnmount(() => {
   justify-content: center;
   gap: var(--berg-space-4);
   padding: var(--berg-space-6);
-  background-color: var(--berg-abyssDeep);
   color: var(--berg-ink-dim);
-  font-size: var(--berg-fs-body);
-  letter-spacing: var(--berg-track);
+  font-size: var(--berg-fs-readout);
+  letter-spacing: var(--berg-track-label);
   text-align: center;
 }
 
 .berg-spinner {
-  width: calc(var(--berg-readout) * 1.6);
-  height: calc(var(--berg-readout) * 1.6);
-  border: var(--berg-stroke) solid var(--berg-hair);
-  border-top-color: var(--berg-ice);
+  width: calc(var(--berg-fs-readout) * 1.4);
+  height: calc(var(--berg-fs-readout) * 1.4);
+  border: var(--berg-hair) solid var(--berg-hairStrong);
+  border-top-color: var(--berg-accent);
   border-radius: 50%;
   animation: berg-spin calc(var(--berg-dur-slow) * 2) linear infinite;
 }
 
 @keyframes berg-spin {
-  to { transform: rotate(360deg); }
-}
-
-.berg-hint {
-  position: absolute;
-  left: 50%;
-  bottom: calc(var(--berg-space-6) + env(safe-area-inset-bottom, 0px));
-  z-index: 12;
-  transform: translateX(-50%);
-  pointer-events: none;
-  white-space: nowrap;
-}
-
-/* 触屏 / 窄屏：潜航时仪表簇给触控板让位；巡航时的触控提示抬到仪表簇之上 */
-@media (pointer: coarse), (max-width: 768px) {
-  .berg-page.is-dive .berg-cluster {
-    bottom: calc(var(--berg-pad-size) * 2 + var(--berg-space-4) * 2 + env(safe-area-inset-bottom, 0px));
-  }
-
-  .berg-hint {
-    bottom: calc(var(--berg-readout) * 9 + env(safe-area-inset-bottom, 0px));
+  to {
+    transform: rotate(360deg);
   }
 }
 
 @media (max-width: 640px) {
-  .berg-topbar {
+  .berg-top {
     grid-template-columns: 1fr auto;
     grid-template-areas:
       'left right'
@@ -604,26 +649,21 @@ onBeforeUnmount(() => {
     row-gap: var(--berg-space-3);
   }
 
-  .berg-topbar-left {
+  .berg-id {
     grid-area: left;
   }
 
-  .berg-topbar-center {
+  .berg-top-center {
     grid-area: center;
   }
 
-  .berg-topbar-right {
+  .berg-top-right {
     grid-area: right;
   }
 
-  .berg-title {
-    display: none;
-  }
-
-  /* 抽屉升起时盖住左下仪表簇 */
-  .berg-page.is-focused .berg-cluster {
+  /* 底部一行的词条出现时让出位置 */
+  .berg-page.is-focused :deep(.berg-row) {
     opacity: 0;
-    pointer-events: none;
   }
 }
 </style>

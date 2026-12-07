@@ -1,176 +1,120 @@
 /*
- * 3D 冰山 / 潜航 —— 界面层共用的仪表语言。
+ * 3D 冰山 / 潜航 —— 界面层原语（极简）。
  *
- * 唯一真源是 lib/iceberg3d/theme.ts：颜色 / 字号 / 圆角 / 间距 / 时长全部走 --berg-* 变量
+ * 唯一真源是 lib/iceberg3d/theme.ts：颜色 / 字号 / 圆角 / 间距 / 时长全部走 --berg-*
  * （由 Iceberg3DView 在根元素上用 cssVars() 一次性注入）。本文件只做两件事：
- *   1. 把 theme 令牌派生成界面需要的少量中间量（正文比例、间距刻度、刻度带步长、触控键尺寸）；
- *   2. 定义「细线框 + 四角刻度 + 等宽数字读数 + 11px 小标签」这套仪表原语。
- * 这里不允许出现任何字面颜色 / 字号 / 时长。
+ *   1. 把令牌派生成界面需要的少量中间量（间距刻度、错峰步长、触控键边长、标尺步长）；
+ *   2. 定义「纯文字按钮 / 细线按钮 / 等宽读数 / 小标签 / 发丝线」这几个原语。
+ * 语言：无面板、无边框、无四角刻度、无阴影、无背景色块 —— 分层只靠留白 / 字重 / 字号 / 透明度，
+ * 分隔只用 1px 发丝线。这里不允许出现任何字面颜色 / 字号 / 时长。
  */
 
 .berg-page {
   /* —— 派生量：全部由 theme 令牌推导，不引入新的绝对值 —— */
-  --berg-fs-body: calc(var(--berg-readout) * 0.7);
-  --berg-fs-title: var(--berg-readout);
   --berg-space-1: calc(var(--berg-gap) * 0.5);
   --berg-space-2: var(--berg-gap);
   --berg-space-3: calc(var(--berg-gap) * 1.5);
   --berg-space-4: calc(var(--berg-gap) * 2);
   --berg-space-6: calc(var(--berg-gap) * 3);
-  /* 字距：按标签字号的比例推导 */
-  --berg-track: calc(var(--berg-label) * 0.14);
-  /* 罗盘刻度带：每 15° 一格，一格 = 4 个 gap */
-  --berg-tape-step: calc(var(--berg-gap) * 4);
-  --berg-deg: calc(var(--berg-tape-step) / 15);
-  /* 触控板按键边长（同时供仪表簇在窄屏让位） */
-  --berg-pad-size: calc(var(--berg-readout) * 2.2);
-  --berg-hair: var(--berg-line);
-  --berg-hair-strong: var(--berg-lineStrong);
-  --berg-ink: var(--berg-text);
-  --berg-ink-dim: var(--berg-textDim);
+  /* 错峰步长（fast 档的 0.2 倍）：出现 / 消失按 --i 递增 */
+  --berg-stagger: calc(var(--berg-dur-fast) * 0.2);
+  /* 触控键边长 */
+  --berg-touch: calc(var(--berg-gap) * 3);
+  /* 深度标尺：可视窗高 + 每 10m 一格的步长 */
+  --berg-scale-h: calc(var(--berg-gap) * 16);
+  --berg-scale-step: calc(var(--berg-gap) * 0.75);
 }
 
-/* ── 仪表框：细线框 + 四角刻度 ── */
-.berg-frame {
-  position: relative;
-  border: var(--berg-stroke) solid var(--berg-hair);
-  border-radius: var(--berg-radius);
-  background-color: var(--berg-panel);
-  /* 四角 L 形刻度：每个角两条渐变线（横 + 竖），内缩一个 space-1 避开圆角 */
-  background-image:
-    linear-gradient(var(--berg-hair-strong), var(--berg-hair-strong)),
-    linear-gradient(var(--berg-hair-strong), var(--berg-hair-strong)),
-    linear-gradient(var(--berg-hair-strong), var(--berg-hair-strong)),
-    linear-gradient(var(--berg-hair-strong), var(--berg-hair-strong)),
-    linear-gradient(var(--berg-hair-strong), var(--berg-hair-strong)),
-    linear-gradient(var(--berg-hair-strong), var(--berg-hair-strong)),
-    linear-gradient(var(--berg-hair-strong), var(--berg-hair-strong)),
-    linear-gradient(var(--berg-hair-strong), var(--berg-hair-strong));
-  background-size:
-    var(--berg-corner) var(--berg-stroke),
-    var(--berg-stroke) var(--berg-corner),
-    var(--berg-corner) var(--berg-stroke),
-    var(--berg-stroke) var(--berg-corner),
-    var(--berg-corner) var(--berg-stroke),
-    var(--berg-stroke) var(--berg-corner),
-    var(--berg-corner) var(--berg-stroke),
-    var(--berg-stroke) var(--berg-corner);
-  background-position:
-    left var(--berg-space-1) top var(--berg-space-1),
-    left var(--berg-space-1) top var(--berg-space-1),
-    right var(--berg-space-1) top var(--berg-space-1),
-    right var(--berg-space-1) top var(--berg-space-1),
-    left var(--berg-space-1) bottom var(--berg-space-1),
-    left var(--berg-space-1) bottom var(--berg-space-1),
-    right var(--berg-space-1) bottom var(--berg-space-1),
-    right var(--berg-space-1) bottom var(--berg-space-1);
-  background-repeat: no-repeat;
-  color: var(--berg-ink);
-  font-family: var(--berg-font-sans);
-  padding: var(--berg-pad-y) var(--berg-pad-x);
-}
-
-/* ── 11px 小标签 ── */
+/* ── 小标签：宽字距、透明度分层 ── */
 .berg-label {
   font-family: var(--berg-font-sans);
-  font-size: var(--berg-label);
+  font-size: var(--berg-fs-label);
   line-height: 1.2;
-  letter-spacing: var(--berg-track);
+  letter-spacing: var(--berg-track-label);
   text-transform: uppercase;
   color: var(--berg-ink-dim);
   white-space: nowrap;
 }
 
 /* ── 等宽数字读数 ── */
-.berg-readout {
+.berg-num {
   font-family: var(--berg-font-mono);
-  font-size: var(--berg-readout);
+  font-size: var(--berg-fs-readout);
   line-height: 1;
   font-variant-numeric: tabular-nums;
   color: var(--berg-ink);
   white-space: nowrap;
 }
 
-.berg-unit {
-  margin-left: var(--berg-space-1);
-  font-family: var(--berg-font-mono);
-  font-size: var(--berg-label);
-  color: var(--berg-ink-dim);
+/* ── 极小提示文字（无背景、纯文字） ── */
+.berg-hint {
+  margin: 0;
+  font-family: var(--berg-font-sans);
+  font-size: var(--berg-fs-label);
+  line-height: 1.5;
+  letter-spacing: var(--berg-track-label);
+  color: var(--berg-inkFaint);
 }
 
-/* ── 按钮（返回 / 声呐 / 随机 / 主链接 / 关闭） ── */
-.berg-btn {
+/* ── 纯文字按钮（返回 / 声呐 / 随机）：无背景、无边框 ── */
+.berg-text-btn {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--berg-space-2);
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--berg-ink-dim);
+  font-family: var(--berg-font-sans);
+  font-size: var(--berg-fs-label);
+  line-height: 1.4;
+  letter-spacing: var(--berg-track-label);
+  text-transform: uppercase;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    color var(--berg-dur-fast) var(--berg-ease),
+    opacity var(--berg-dur-fast) var(--berg-ease);
+}
+
+.berg-text-btn:hover:not(:disabled) {
+  color: var(--berg-accent);
+}
+
+.berg-text-btn:disabled {
+  color: var(--berg-inkFaint);
+  cursor: default;
+}
+
+/* ── 细线按钮（「打开」/ 触控键 / 主链接）：只有一条 1px 发丝线 ── */
+.berg-line-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: var(--berg-space-2);
-  padding: calc(var(--berg-pad-y) * 0.6) var(--berg-space-3);
-  border: var(--berg-stroke) solid var(--berg-hair);
-  border-radius: var(--berg-radius);
-  background-color: var(--berg-panel);
-  color: var(--berg-ink);
-  font-family: var(--berg-font-sans);
-  font-size: var(--berg-label);
-  line-height: 1.2;
-  letter-spacing: var(--berg-track);
-  text-decoration: none;
-  cursor: pointer;
-  transition:
-    color var(--berg-dur-fast) var(--berg-ease),
-    border-color var(--berg-dur-fast) var(--berg-ease),
-    background-color var(--berg-dur-fast) var(--berg-ease);
-}
-
-.berg-btn:hover:not(:disabled) {
-  border-color: var(--berg-hair-strong);
-  color: var(--berg-ice);
-}
-
-.berg-btn:disabled {
-  color: var(--berg-ink-dim);
-  cursor: default;
-}
-
-/* 琥珀只给「当前 / 锁定 / 声呐命中 / 警示」 */
-.berg-btn.is-accent {
-  border-color: var(--berg-amberDim);
-  color: var(--berg-amber);
-}
-
-.berg-icon-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: calc(var(--berg-readout) * 1.6);
-  min-height: calc(var(--berg-readout) * 1.6);
-  padding: 0;
-  border: var(--berg-stroke) solid transparent;
+  padding: calc(var(--berg-space-1) * 0.75) var(--berg-space-3);
+  /* --berg-hair 是发丝线宽度（1px）；颜色取 --berg-hairline（淡）/ --berg-hairStrong（强调） */
+  border: var(--berg-hair) solid var(--berg-hairStrong);
   border-radius: var(--berg-radius);
   background: none;
-  color: var(--berg-ink-dim);
+  color: var(--berg-ink);
+  font-family: var(--berg-font-sans);
+  font-size: var(--berg-fs-label);
+  line-height: 1.4;
+  letter-spacing: var(--berg-track-label);
+  text-transform: uppercase;
+  text-decoration: none;
+  white-space: nowrap;
   cursor: pointer;
   transition:
     color var(--berg-dur-fast) var(--berg-ease),
     border-color var(--berg-dur-fast) var(--berg-ease);
 }
 
-.berg-icon-btn:hover {
-  color: var(--berg-ice);
-  border-color: var(--berg-hair);
-}
-
-/* ── 胶囊（分类 / 标签） ── */
-.berg-capsule {
-  display: inline-flex;
-  align-items: center;
-  padding: calc(var(--berg-space-1) * 0.75) var(--berg-space-2);
-  border: var(--berg-stroke) solid var(--berg-hair);
-  border-radius: var(--berg-radius);
-  font-size: var(--berg-label);
-  line-height: 1.2;
-  letter-spacing: var(--berg-track);
-  color: var(--berg-ink-dim);
-  white-space: nowrap;
+.berg-line-btn:hover:not(:disabled) {
+  border-color: var(--berg-accent);
+  color: var(--berg-accent);
 }
 
 /* ── 仅供读屏 ── */
@@ -186,27 +130,25 @@
   white-space: nowrap;
 }
 
-/* ── 焦点环：全页统一，冰青光束色 ── */
+/* ── 焦点环：全页统一，唯一强调色 ── */
 .berg-page :focus-visible {
-  outline: calc(var(--berg-stroke) * 2) solid var(--berg-beam);
-  outline-offset: calc(var(--berg-stroke) * 2);
+  outline: calc(var(--berg-hair) * 2) solid var(--berg-accent);
+  outline-offset: calc(var(--berg-hair) * 2);
 }
 
-/* ── 减弱动效：所有 UI 过渡 / 动画直落终值 ── */
+/* ── 减弱动效（系统偏好 + 站点开关双覆盖）：UI 过渡不播放，直接落到终值 ── */
 @media (prefers-reduced-motion: reduce) {
   .berg-page *,
   .berg-page *::before,
   .berg-page *::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
+    transition: none !important;
+    animation: none !important;
   }
 }
 
 html[data-motion='reduce'] .berg-page *,
 html[data-motion='reduce'] .berg-page *::before,
 html[data-motion='reduce'] .berg-page *::after {
-  animation-duration: 0.01ms !important;
-  animation-iteration-count: 1 !important;
-  transition-duration: 0.01ms !important;
+  transition: none !important;
+  animation: none !important;
 }

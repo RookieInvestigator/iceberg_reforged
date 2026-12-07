@@ -1,33 +1,38 @@
 /**
- * 3D 冰山 / 潜航 —— 统一设计令牌（唯一真源）
+ * 3D 冰山 / 潜航 —— 设计真源（唯一）
  *
- * 「同一座冰山，两种介质」：cruise（水上环绕）与 dive（水下潜航）不是两套场景，
- * 而是同一台相机在水面上下的两种状态。所有颜色、环境预设、动效与仪表尺寸都从这里取值，
- * 3D 材质/后处理与 Vue 界面层（通过 cssVars() 注入 CSS 变量）共用同一套语言。
+ * 方向：**精致 · 现代 · 极简**。
+ * - 单色冷白 + 石墨近黑，只保留**一个**强调色（冰蓝），且只用于「当前 / 锁定 / hover」。
+ * - 不用面板、边框、四角刻度、阴影卡片；信息靠留白、字重、字号、透明度分层。
+ * - 动效是主角：全部由**临界阻尼弹簧**驱动，运镜有分镜（establish / orbit / descend / lockOn）。
+ * - 环境预设可线性插值（cruise ↔ dive），模式切换是连续过渡而不是硬切。
  *
- * 约束：
- * - 色彩只允许「深渊蓝黑 + 冰青白 + 琥珀强调」三族，禁止霓虹紫/彩虹渐变。
- * - 环境预设必须可线性插值（cruise ↔ dive），切换模式时连续过渡而不是硬切。
- * - 界面层禁止硬编码颜色/字号，一律用 --berg-* 变量。
+ * 约束：3D 材质/后处理与 Vue 界面层（通过 cssVars() 注入 CSS 变量）都只从这里取值，
+ * 禁止硬编码颜色、字号、时长。
  */
 
-/** 色彩三族：深渊（底）、冰（主体）、琥珀（强调/声呐/目标） */
+/** 单色体系 + 唯一强调色 */
 export const PALETTE = {
-  abyss: '#05080d',
-  abyssDeep: '#020409',
-  water: '#0b2a3f',
-  waterDeep: '#061826',
-  ice: '#cfefff',
-  iceMid: '#8fc7e6',
-  iceDeep: '#3a6f8f',
-  beam: '#7fd6ff',
-  amber: '#ffb454',
-  amberDim: '#b97a2e',
-  text: '#e8f4fb',
-  textDim: '#9db4c4',
-  line: 'rgba(207, 239, 255, 0.18)',
-  lineStrong: 'rgba(207, 239, 255, 0.38)',
-  panel: 'rgba(5, 8, 13, 0.62)',
+  /** 画布底色（石墨近黑） */
+  bg: '#0A0B0D',
+  bgSoft: '#111317',
+  /** 主文字 / 冰体亮面 */
+  ink: '#F3F5F7',
+  inkDim: 'rgba(243, 245, 247, 0.56)',
+  inkFaint: 'rgba(243, 245, 247, 0.28)',
+  /** 发丝线（hairline） */
+  hair: 'rgba(243, 245, 247, 0.14)',
+  hairStrong: 'rgba(243, 245, 247, 0.32)',
+  /** 唯一强调色：冰蓝 */
+  accent: '#8FD3FF',
+  accentSoft: 'rgba(143, 211, 255, 0.16)',
+  /** 冰体明暗（单色阶，不做彩色次表面） */
+  ice: '#E8EEF2',
+  iceShade: '#9AA7B2',
+  iceDeep: '#4B5761',
+  /** 水下（仅亮度/雾的变化，不引入第二种色相） */
+  water: '#0E1A22',
+  waterDeep: '#070D12',
 } as const
 
 export type PaletteKey = keyof typeof PALETTE
@@ -43,10 +48,10 @@ export interface EnvPreset {
   sunIntensity: number
   ambientColor: string
   ambientIntensity: number
-  /** 水下体积光柱强度（水上为 0） */
+  /** 体积光（极简：默认 0） */
   beamColor: string
   beamIntensity: number
-  /** 浮游颗粒密度（水上为 0） */
+  /** 悬浮颗粒（极简：默认 0，最多极轻） */
   particles: number
   exposure: number
   bloomStrength: number
@@ -57,39 +62,39 @@ export interface EnvPreset {
 export const ENV: { cruise: EnvPreset; dive: EnvPreset } = {
   cruise: {
     underwater: 0,
-    fogColor: '#0a1420',
-    fogDensity: 0.0016,
-    skyTop: '#04070c',
-    skyHorizon: '#12283a',
-    sunColor: '#ffe2bd',
-    sunIntensity: 2.1,
-    ambientColor: '#4f7fa6',
-    ambientIntensity: 0.55,
-    beamColor: PALETTE.beam,
+    fogColor: '#0B0D10',
+    fogDensity: 0.0011,
+    skyTop: '#08090B',
+    skyHorizon: '#12151A',
+    sunColor: '#FFFFFF',
+    sunIntensity: 1.5,
+    ambientColor: '#8A97A3',
+    ambientIntensity: 0.62,
+    beamColor: PALETTE.accent,
     beamIntensity: 0,
     particles: 0,
-    exposure: 1.05,
-    bloomStrength: 0.55,
-    vignette: 0.32,
-    grain: 0.035,
+    exposure: 1.0,
+    bloomStrength: 0.16,
+    vignette: 0.16,
+    grain: 0.018,
   },
   dive: {
     underwater: 1,
-    fogColor: '#04121d',
-    fogDensity: 0.0085,
-    skyTop: '#020409',
-    skyHorizon: '#0a2233',
-    sunColor: '#9fd8ff',
-    sunIntensity: 0.9,
-    ambientColor: '#1c4a66',
-    ambientIntensity: 0.42,
-    beamColor: PALETTE.beam,
-    beamIntensity: 1.0,
-    particles: 1,
-    exposure: 0.98,
-    bloomStrength: 0.8,
-    vignette: 0.48,
-    grain: 0.05,
+    fogColor: '#060A0E',
+    fogDensity: 0.0052,
+    skyTop: '#040608',
+    skyHorizon: '#0A1016',
+    sunColor: '#DCE9F2',
+    sunIntensity: 0.75,
+    ambientColor: '#4A5A66',
+    ambientIntensity: 0.45,
+    beamColor: PALETTE.accent,
+    beamIntensity: 0,
+    particles: 0,
+    exposure: 0.94,
+    bloomStrength: 0.2,
+    vignette: 0.22,
+    grain: 0.022,
   },
 }
 
@@ -133,48 +138,72 @@ export function mixHex(a: string, b: string, t: number): string {
   return `#${[to(ar, br), to(ag, bg), to(ab, bb)].map((v) => v.toString(16).padStart(2, '0')).join('')}`
 }
 
-/** 动效档位：全站（3D 补间与 CSS 过渡）只用这三档 */
+/**
+ * 动效：统一用临界阻尼弹簧（3D 与 UI 共用同一套手感）。
+ * - stiffness/damping/mass 供 JS 弹簧（相机、节点、指示器）使用
+ * - dur* 与 ease* 供 CSS 过渡使用（近似同一条曲线）
+ */
 export const MOTION = {
-  fast: 120,
-  base: 240,
-  slow: 480,
-  /** 统一的出场缓动（expo-out 近似） */
-  ease: 'cubic-bezier(0.22, 1, 0.36, 1)',
-  easeInOut: 'cubic-bezier(0.65, 0, 0.35, 1)',
+  fast: 140,
+  base: 260,
+  slow: 520,
+  /** 近似 expo-out：起步快、收尾极缓 */
+  ease: 'cubic-bezier(0.16, 1, 0.3, 1)',
+  easeInOut: 'cubic-bezier(0.76, 0, 0.24, 1)',
+  /** 临界阻尼弹簧（默认）：不抖动、不回弹过头 */
+  spring: { stiffness: 170, damping: 26, mass: 1 },
+  /** 更"重"的相机弹簧 */
+  springCamera: { stiffness: 90, damping: 20, mass: 1 },
+  /** 指示器/小元素：略快 */
+  springSnappy: { stiffness: 260, damping: 30, mass: 1 },
+  /** 开场推近（establish 分镜）：最慢最重的一档，2% 收敛约 1.6s */
+  springEstablish: { stiffness: 12, damping: 6.93, mass: 1 },
 } as const
 
-/** 仪表（HUD）设计语言：细线框 + 等宽数字 + 角标刻度 */
+/** 弹簧配置（3D 引擎与界面层共用同一组参数） */
+export type SpringConfig = { stiffness: number; damping: number; mass: number }
+
+/** 极简排版：无面板、无边框、无圆角（除极小值），靠字号/字重/透明度分层 */
 export const HUD = {
-  fontMono: '"JetBrains Mono", "SF Mono", ui-monospace, Menlo, Consolas, monospace',
   fontSans: '"Inter", "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei", system-ui, sans-serif',
-  radius: 10,
-  stroke: 1,
-  padX: 14,
-  padY: 10,
-  gap: 8,
-  /** 角标刻度长度 */
-  corner: 10,
-  /** 数字读数字号（tabular-nums） */
-  readout: 20,
-  label: 11,
+  fontMono: '"JetBrains Mono", "SF Mono", ui-monospace, Menlo, Consolas, monospace',
+  /** 小标签 */
+  label: 10,
+  /** 正文/读数 */
+  readout: 13,
+  /** 强调读数（深度等） */
+  readoutLarge: 22,
+  /** 标题 */
+  title: 28,
+  /** 字距：小标签用大写宽字距 */
+  trackLabel: '0.16em',
+  trackTitle: '-0.01em',
+  hair: 1,
+  radius: 2,
+  gap: 12,
+  pad: 20,
 } as const
 
 /** 生成 CSS 变量：界面层在根元素上一次性注入，禁止再硬编码颜色/字号/时长 */
 export function cssVars(): Record<string, string> {
   const vars: Record<string, string> = {}
   for (const [k, v] of Object.entries(PALETTE)) {
-    vars[`--berg-${k}`] = v
+    // `hair` 与 HUD.hair（1px 宽度）撞名：颜色单独发 --berg-hairline，--berg-hair 只表示宽度
+    if (k === 'hair') vars['--berg-hairline'] = v
+    else vars[`--berg-${k}`] = v
   }
-  vars['--berg-font-mono'] = HUD.fontMono
   vars['--berg-font-sans'] = HUD.fontSans
+  vars['--berg-font-mono'] = HUD.fontMono
+  vars['--berg-fs-label'] = `${HUD.label}px`
+  vars['--berg-fs-readout'] = `${HUD.readout}px`
+  vars['--berg-fs-readout-lg'] = `${HUD.readoutLarge}px`
+  vars['--berg-fs-title'] = `${HUD.title}px`
+  vars['--berg-track-label'] = HUD.trackLabel
+  vars['--berg-track-title'] = HUD.trackTitle
+  vars['--berg-hair'] = `${HUD.hair}px`
   vars['--berg-radius'] = `${HUD.radius}px`
-  vars['--berg-stroke'] = `${HUD.stroke}px`
-  vars['--berg-pad-x'] = `${HUD.padX}px`
-  vars['--berg-pad-y'] = `${HUD.padY}px`
   vars['--berg-gap'] = `${HUD.gap}px`
-  vars['--berg-corner'] = `${HUD.corner}px`
-  vars['--berg-readout'] = `${HUD.readout}px`
-  vars['--berg-label'] = `${HUD.label}px`
+  vars['--berg-pad'] = `${HUD.pad}px`
   vars['--berg-dur-fast'] = `${MOTION.fast}ms`
   vars['--berg-dur-base'] = `${MOTION.base}ms`
   vars['--berg-dur-slow'] = `${MOTION.slow}ms`
