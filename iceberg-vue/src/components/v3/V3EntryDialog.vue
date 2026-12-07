@@ -45,25 +45,40 @@ function setCommentEl(el: HTMLElement | null) {
 }
 
 // 切词条滚回顶部 & 计算底部渐隐指示
+//
+// perf（Chrome trace 实证）：原先 onBodyScroll 在 scroll 事件回调里同步读
+// `scrollTop + clientHeight >= scrollHeight`，每次触发一次强制同步布局；
+// trace 里两次 UpdateLayoutTree 的 stack 精确指向本行，各 92–95ms、
+// 波及 8100+ 元素 —— 这就是「开/关弹窗都卡」的直接原因。
+// 改为 rAF 合并：一帧内多次 scroll/resize 只读一次，且读取发生在布局稳定后。
 const canScroll = ref(false)
 const atBottom = ref(false)
-function refreshOverflow() {
-  const el = bodyRef.value
-  canScroll.value = !!el && el.scrollHeight > el.clientHeight + 1
-  if (el) atBottom.value = el.scrollTop + el.clientHeight >= el.scrollHeight - 4
-}
-function onBodyScroll() {
+let overflowRaf = 0
+
+function measureOverflow() {
+  overflowRaf = 0
   const el = bodyRef.value
   if (!el) return
+  canScroll.value = el.scrollHeight > el.clientHeight + 1
   atBottom.value = el.scrollTop + el.clientHeight >= el.scrollHeight - 4
 }
-useResizeObserver(bodyRef, refreshOverflow)
+
+/** 把布局读取推迟到下一帧，一帧内多次触发只测一次 */
+function scheduleOverflowMeasure() {
+  if (overflowRaf) return
+  overflowRaf = requestAnimationFrame(measureOverflow)
+}
+
+function onBodyScroll() {
+  scheduleOverflowMeasure()
+}
+useResizeObserver(bodyRef, scheduleOverflowMeasure)
 
 watch(() => [activeItem.value?.id, commentsOpen.value] as const, ([id], prev) => {
   const switched = !!prev && id !== prev[0]
   nextTick(() => {
     if (switched && bodyRef.value) bodyRef.value.scrollTop = 0
-    refreshOverflow()
+    scheduleOverflowMeasure()
   })
 })
 
@@ -90,7 +105,7 @@ function acquireOpenState() {
     if (!el) return
     el.style.transition = ''
     el.style.transform = ''
-    refreshOverflow()
+    scheduleOverflowMeasure()
     if (!el.contains(document.activeElement)) {
       el.focus({ preventScroll: true })
     }
@@ -168,6 +183,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   window.clearTimeout(closeFallbackTimer)
+  if (overflowRaf) cancelAnimationFrame(overflowRaf)
   document.removeEventListener('keydown', onDocKeydown)
   if (unlockOverlay) {
     unlockOverlay()

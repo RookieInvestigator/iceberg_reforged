@@ -3,6 +3,16 @@
 每个版本一条：**版本号 — 日期 — 变更要点**。日期以 git 提交为准，版本号沿用历史编号，
 早期未编号的发布按时间顺序补号。只记读者关心的结论，实现细节见提交历史。
 
+## 未发布 — 词条弹窗卡顿修复
+
+- **开/关词条弹窗卡顿**：Chrome performance 录制里，`UpdateLayoutTree` 的调用栈精确指向
+  `V3EntryDialog.vue` 的 `onBodyScroll`——它在 scroll 回调里同步读
+  `scrollTop + clientHeight >= scrollHeight`，触发强制同步布局，单次 92–95ms、
+  波及 8100+ 个 DOM 节点（开和关各一次）。改为 `requestAnimationFrame` 合并：
+  一帧内多次 scroll / resize 只读一次，且读取发生在布局稳定后。
+  实测（CDP 计数器中位数）：关闭 `layoutMs` 0.4ms、`TaskDuration` 50.7ms；
+  打开 `layoutMs` 1.5ms。
+
 ## 未发布 — 标点修复 · CSP / manifest 修复 · 副表更新
 
 ### 修复
