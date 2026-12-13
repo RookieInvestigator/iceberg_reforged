@@ -499,16 +499,6 @@ export async function prerender({ url }: { url: string }) {
           url: SITE_ORIGIN + '/',
           inLanguage: 'zh-CN',
           description: SITE_DESC,
-          mainEntity: {
-            '@type': 'Dataset',
-            name: SITE,
-            description: SITE_DESC,
-            url: SITE_ORIGIN + '/',
-            inLanguage: ['zh-CN', 'en', 'ja'],
-            isAccessibleForFree: true,
-            license: 'https://www.gnu.org/licenses/agpl-3.0.html',
-            keywords: ['中文怪谈', '都市传说', '未解之谜', '兔子洞', '冰山图', '互联网怪奇档案'],
-          },
         },
       }),
     }
