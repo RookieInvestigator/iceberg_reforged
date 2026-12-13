@@ -46,10 +46,12 @@ export function resolveRouteSeo(path: string, params?: Record<string, unknown>):
     }
   }
   if (normPath === '/home') {
+    // /home 是站内导航中心（大量页面链接到这里），保留页面本身；
+    // 但 canonical 归一到主图 /，避免「两个首页」分散权重、GSC 判重复。
     return {
       title: `首页 · ${SITE_NAME}`,
       description: `中文兔子洞冰山图站点导航：快速进入 ${TOTAL_ENTRIES} 条词条主图、古籍线装书、词条星图、3D 冰山与历史上的今天档案库。`,
-      canonicalPath: '/home/',
+      canonicalPath: '/',
     }
   }
   if (normPath === '/handbook') {
@@ -116,12 +118,10 @@ export function resolveRouteSeo(path: string, params?: Record<string, unknown>):
     }
   }
   if (normPath === '/3d') {
-    // 暂时关闭：维护页不应被搜索引擎收录，也不该继续宣传已下线的功能
     return {
-      title: `3D 冰山维护中 · ${SITE_NAME}`,
-      description: '3D 冰山暂时关闭整理中，恢复后会重新开放。可先浏览冰山图与术语表。',
+      title: `3D 冰山 · ${SITE_NAME}`,
+      description: `在三维暗曜石冰晶空间中环绕浏览 ${TOTAL_ENTRIES} 条中文兔子洞词条与语义连线，按深渊层级漫游探索。`,
       canonicalPath: '/3d/',
-      noindex: true,
     }
   }
   if (

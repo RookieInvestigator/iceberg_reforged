@@ -47,6 +47,8 @@ onMounted(() => {
       <span class="v3-nav-sep" aria-hidden="true">/</span>
       <RouterLink to="/home">{{ t('navHome') }}</RouterLink>
       <span class="v3-nav-sep" aria-hidden="true">/</span>
+      <RouterLink to="/3d">{{ t('homeCta2Title') }}</RouterLink>
+      <span class="v3-nav-sep" aria-hidden="true">/</span>
       <RouterLink to="/handbook">{{ t('handbookTitle') }}</RouterLink>
       <span class="v3-nav-sep" aria-hidden="true">/</span>
       <button type="button" @click="showCopyright = true">{{ t('copyrightLink') }}</button>

@@ -1,9 +1,11 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- loc 一律带尾斜杠：CF Pages 会把 /home 308 到 /home/，预渲染产出的目录也是
-     /home/index.html。sitemap 写不带斜杠的地址等于主动提交一堆「重定向页」，
+<!-- loc 一律带尾斜杠：CF Pages 会把 /handbook 308 到 /handbook/，预渲染产出的目录也是
+     /handbook/index.html。sitemap 写不带斜杠的地址等于主动提交一堆「重定向页」，
      GSC 会判成 Page with redirect 而不收录。新增路由时照此格式。
      分类聚合页（/category/<slug>/）是站内可索引正文的主力：词条本身没有独立 URL
-     （深链是 #id 的 hash），1461 条正文全靠这 15 页进入 HTML。
+     （深链是 #id 的 hash），全站正文全靠这 15 页进入 HTML。
+     /home/ 不收：它是站内导航中心，canonical 已归一到主图 /（避免双首页分权），
+     提交它等于主动提交一个 canonical 指向别处的重复页，GSC 会判「重复/已忽略」。
      /features/ 不收：唯一一篇 000-placeholder.md 是演示样例，被 PLACEHOLDER_SLUG 过滤后
      列表页只剩「暂无专题文章」254 字，属于薄内容。等有真实专题再加回来。 -->
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
@@ -11,11 +13,6 @@
     <loc>__SITE_ORIGIN__/</loc>
     <changefreq>daily</changefreq>
     <priority>1.0</priority>
-  </url>
-  <url>
-    <loc>__SITE_ORIGIN__/home/</loc>
-    <changefreq>weekly</changefreq>
-    <priority>0.8</priority>
   </url>
   <url>
     <loc>__SITE_ORIGIN__/handbook/</loc>

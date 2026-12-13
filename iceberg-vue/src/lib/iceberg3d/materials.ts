@@ -1,403 +1,489 @@
 import * as THREE from 'three'
-import { PALETTE, STAR } from './theme'
+import { PALETTE } from './theme'
+import { mulberry32 } from './prng'
 
 /**
- * 材质语言：**暗玻璃冰山 + 发光词条**。
+ * 材质系统：**哑光建筑板岩与霜雪块面 + 透明舞台合成**。
  *
- * 冰体：体色接近背景（暗），只有两样东西发亮 —— 棱线（菲涅尔 + 特征棱发丝线）与
- * 掠射边缘（rim）。于是冰山读起来像一块被光勾出轮廓的玻璃，不抢词条的戏。
- *
- * 词条：屏幕空间恒定大小的光点（实例化四边形），按分类着色；
- * 关联丝线：一次 draw call 的线段（LineSegments + 自定义 shader，带每顶点 alpha）。
- *
- * 所有材质共享同一组 uniform（createBergUniforms）：相机度量与环境只写一次。
+ * - 块面采用烘焙的 `aRestPos` 与 `aRestNorm` 决定「向阳霜雪 / 冷灰板岩 / 浪蚀湿冰」分布，
+ *   确保碎冰飞出并旋转悬浮时，岩石与霜雪肌理依然牢牢附着在冰块晶体自身表面；
+ * - 配合 `uShatter (0..1)`：合拢态展示真实水下深度光吸收，碎裂态自动剥离深渊遮暗，
+ *   让深海层级的碎片同样以极高雕塑感与明暗对比悬停在巨型底层标题之前；
+ * - 零泛光、零星点、零棱线荧光。
  */
 
 export interface BergUniforms {
   uTime: { value: number }
-  /** 冰体：棱线色 / 掠射边缘色 / 体色 / 深水色 */
-  uIceEdge: { value: THREE.Color }
-  uIceRim: { value: THREE.Color }
+  uWaterTime: { value: number }
+  uWaterOpacity: { value: number }
+  uSubmerge: { value: number }
+  uShatter: { value: number }
+  uFrostOffset: { value: number }
+  uFresnelPower: { value: number }
+  uSubsurface: { value: number }
+  uClearcoat: { value: number }
+  uCaustics: { value: number }
+  uKeyDirView: { value: THREE.Vector3 }
+  uIceFrost: { value: THREE.Color }
   uIceBody: { value: THREE.Color }
+  uIceSlate: { value: THREE.Color }
+  uIceRim: { value: THREE.Color }
   uIceDeep: { value: THREE.Color }
-  /** 冰体：主光方向 / 环境光 / 棱线强度 / 深度衰减系数 */
-  uSunDir: { value: THREE.Vector3 }
-  uAmbient: { value: number }
-  uEdge: { value: number }
   uAbsorb: { value: number }
-  /** 天空 / 水 */
-  uSkyTop: { value: THREE.Color }
   uSkyHorizon: { value: THREE.Color }
   uWater: { value: THREE.Color }
   uWaterDeep: { value: THREE.Color }
-  /** 水面线（一条发丝线） */
-  uLineColor: { value: THREE.Color }
-  uLineAlpha: { value: number }
-  uLinePx: { value: number }
-  /** 节点 */
-  uStar: { value: THREE.Color }
   uAccent: { value: THREE.Color }
-  /** 1px 在 1 单位深度处对应的视空间尺寸（= 2·tan(fov/2) / 视口高度 px） */
-  uPixelScale: { value: number }
-  /** 丝线 */
-  uThread: { value: THREE.Color }
-  /** 相机投影逆矩阵 / 世界矩阵：水面线按像素解析求地平线 */
-  uProjInv: { value: THREE.Matrix4 }
-  uCamWorld: { value: THREE.Matrix4 }
+  uFocusCat: { value: THREE.Color }
+  uHoverCat: { value: THREE.Color }
+  uFocusOpacity: { value: number }
 }
 
 export function createBergUniforms(): BergUniforms {
   return {
     uTime: { value: 0 },
-    uIceEdge: { value: new THREE.Color(PALETTE.iceEdge) },
-    uIceRim: { value: new THREE.Color(PALETTE.iceRim) },
-    uIceBody: { value: new THREE.Color(PALETTE.ice) },
+    uWaterTime: { value: 0 },
+    uWaterOpacity: { value: 0.44 },
+    uSubmerge: { value: 0 },
+    uShatter: { value: 0 },
+    uFrostOffset: { value: 0 },
+    uFresnelPower: { value: 2.7 },
+    uSubsurface: { value: 0.84 },
+    uClearcoat: { value: 0.88 },
+    uCaustics: { value: 0.68 },
+    uKeyDirView: { value: new THREE.Vector3(0.48, 0.66, 0.58) },
+    uIceFrost: { value: new THREE.Color('#F0F6FC') },
+    uIceBody: { value: new THREE.Color('#81A3C2') },
+    uIceSlate: { value: new THREE.Color('#1E3348') },
+    uIceRim: { value: new THREE.Color('#D4ECFF') },
     uIceDeep: { value: new THREE.Color(PALETTE.iceDeep) },
-    uSunDir: { value: new THREE.Vector3(0.46, 0.78, 0.42).normalize() },
-    uAmbient: { value: 0.5 },
-    uEdge: { value: 0.9 },
-    uAbsorb: { value: 0.0034 },
-    uSkyTop: { value: new THREE.Color(PALETTE.skyTop) },
+    uAbsorb: { value: 0.0044 },
     uSkyHorizon: { value: new THREE.Color(PALETTE.skyHorizon) },
     uWater: { value: new THREE.Color(PALETTE.water) },
     uWaterDeep: { value: new THREE.Color(PALETTE.waterDeep) },
-    uLineColor: { value: new THREE.Color(PALETTE.iceEdge) },
-    uLineAlpha: { value: 0.32 },
-    uLinePx: { value: 1 },
-    uStar: { value: new THREE.Color(PALETTE.star) },
     uAccent: { value: new THREE.Color(PALETTE.accent) },
-    uPixelScale: { value: 0.001 },
-    uThread: { value: new THREE.Color(PALETTE.thread) },
-    uProjInv: { value: new THREE.Matrix4() },
-    uCamWorld: { value: new THREE.Matrix4() },
+    uFocusCat: { value: new THREE.Color(PALETTE.accent) },
+    uHoverCat: { value: new THREE.Color(PALETTE.iceRim) },
+    uFocusOpacity: { value: 1 },
   }
 }
 
-/** 深度亮度衰减：只压暗，不改色相；越深越暗 */
-const DEPTH_ATTENUATION = /* glsl */ `
-  uniform float uAbsorb;
-  uniform vec3 uIceDeep;
-  vec3 bergDepthFade(vec3 color, float worldY) {
-    float depth = max(0.0, -worldY);
-    return mix(uIceDeep, color, 0.12 + 0.88 * exp(-depth * uAbsorb));
+export interface ProceduralIceMaps {
+  roughnessMap: THREE.DataTexture
+  normalMap: THREE.DataTexture
+}
+
+export function createIceMaps(maxAnisotropy = 4): ProceduralIceMaps {
+  const size = 192
+  const rand = mulberry32(20260907)
+
+  const roughData = new Uint8Array(size * size * 4)
+  const heightField = new Float32Array(size * size)
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const idx = y * size + x
+      const strata = Math.sin(y * 0.14 + Math.sin(x * 0.06) * 2.1) * 0.5 + 0.5
+      const drift = Math.sin(x * 0.11 - y * 0.08 + Math.cos(y * 0.12) * 1.2) * 0.5 + 0.5
+      const grain = rand()
+      const h = strata * 0.42 + drift * 0.36 + grain * 0.22
+      heightField[idx] = h
+      const rByte = Math.round((0.58 + h * 0.36) * 255)
+      const o = idx * 4
+      roughData[o] = rByte
+      roughData[o + 1] = rByte
+      roughData[o + 2] = rByte
+      roughData[o + 3] = 255
+    }
   }
-`
+
+  const roughnessMap = new THREE.DataTexture(roughData, size, size, THREE.RGBAFormat)
+  roughnessMap.colorSpace = THREE.NoColorSpace
+  roughnessMap.wrapS = THREE.RepeatWrapping
+  roughnessMap.wrapT = THREE.RepeatWrapping
+  roughnessMap.repeat.set(4, 4)
+  roughnessMap.anisotropy = Math.max(1, Math.min(8, maxAnisotropy))
+  roughnessMap.needsUpdate = true
+
+  const normData = new Uint8Array(size * size * 4)
+  const strength = 1.9
+  for (let y = 0; y < size; y++) {
+    const yPrev = (y - 1 + size) % size
+    const yNext = (y + 1) % size
+    for (let x = 0; x < size; x++) {
+      const xPrev = (x - 1 + size) % size
+      const xNext = (x + 1) % size
+      const dx = (heightField[y * size + xNext] - heightField[y * size + xPrev]) * strength
+      const dy = (heightField[yNext * size + x] - heightField[yPrev * size + x]) * strength
+      let nx = -dx
+      let ny = -dy
+      let nz = 1
+      const len = Math.hypot(nx, ny, nz) || 1
+      nx /= len
+      ny /= len
+      nz /= len
+      const o = (y * size + x) * 4
+      normData[o] = Math.round((nx * 0.5 + 0.5) * 255)
+      normData[o + 1] = Math.round((ny * 0.5 + 0.5) * 255)
+      normData[o + 2] = Math.round((nz * 0.5 + 0.5) * 255)
+      normData[o + 3] = 255
+    }
+  }
+
+  const normalMap = new THREE.DataTexture(normData, size, size, THREE.RGBAFormat)
+  normalMap.colorSpace = THREE.NoColorSpace
+  normalMap.wrapS = THREE.RepeatWrapping
+  normalMap.wrapT = THREE.RepeatWrapping
+  normalMap.repeat.set(4, 4)
+  normalMap.anisotropy = Math.max(1, Math.min(8, maxAnisotropy))
+  normalMap.needsUpdate = true
+
+  return { roughnessMap, normalMap }
+}
+
+export type BlockMaterialVariant = 'normal' | 'hover' | 'focus' | 'shard'
 
 /**
- * 冰体：暗玻璃多面体。
- * - 面法线取屏幕导数（天然低多边形，切面干净）
- * - 明暗：体色 ×（环境光 + 主光漫反射）—— 只到「读得出朝向」的程度
- * - 棱线：菲涅尔 rim（掠射边缘）+ 特征棱发丝线（1px 等效，屏幕空间恒定线宽）
- * - 深度：越深越暗
+ * 冰岩多面体块材质：物理清漆透晶 + 哑光建筑板岩双谱系平滑可调（normal / hover / focus / shard）。
+ * 保留零泛光锐利晶体棱线，通过视角次表面内透射与浅海焦散呈现 Awwwards 级冰川量感。
  */
-export function createIceMaterial(shared: BergUniforms): THREE.ShaderMaterial {
+export function createBlockMaterial(
+  shared: BergUniforms,
+  maps?: ProceduralIceMaps,
+  variant: BlockMaterialVariant = 'normal',
+  shardColorHex?: string,
+): THREE.MeshPhysicalMaterial {
+  const mat = new THREE.MeshPhysicalMaterial({
+    color: new THREE.Color('#FFFFFF'),
+    roughness: variant === 'normal' ? 0.34 : 0.24,
+    metalness: 0.1,
+    ior: 1.31,
+    clearcoat: variant === 'normal' ? 0.56 : 0.76,
+    clearcoatRoughness: 0.16,
+    specularIntensity: 0.92,
+    specularColor: new THREE.Color('#E8F4FF'),
+    envMapIntensity: variant === 'normal' ? 0.56 : 0.74,
+    flatShading: false,
+    side: THREE.FrontSide,
+    transparent: variant === 'focus',
+    depthWrite: true,
+    fog: true,
+    roughnessMap: maps?.roughnessMap ?? null,
+    normalMap: maps?.normalMap ?? null,
+    normalScale: new THREE.Vector2(0.34, 0.34),
+  })
+
+  const modeVal =
+    variant === 'shard' ? 3.0 : variant === 'focus' ? 2.0 : variant === 'hover' ? 1.0 : 0.0
+  const shardColor = new THREE.Color(shardColorHex || PALETTE.iceRim)
+  mat.customProgramCacheKey = () => `berg-block-crystal-${variant}-v7`
+
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uTime = shared.uTime
+    shader.uniforms.uIceFrost = shared.uIceFrost
+    shader.uniforms.uIceBody = shared.uIceBody
+    shader.uniforms.uIceSlate = shared.uIceSlate
+    shader.uniforms.uIceRim = shared.uIceRim
+    shader.uniforms.uIceDeep = shared.uIceDeep
+    shader.uniforms.uAbsorb = shared.uAbsorb
+    shader.uniforms.uSubmerge = shared.uSubmerge
+    shader.uniforms.uShatter = shared.uShatter
+    shader.uniforms.uFrostOffset = shared.uFrostOffset
+    shader.uniforms.uFresnelPower = shared.uFresnelPower
+    shader.uniforms.uSubsurface = shared.uSubsurface
+    shader.uniforms.uClearcoat = shared.uClearcoat
+    shader.uniforms.uCaustics = shared.uCaustics
+    shader.uniforms.uKeyDirView = shared.uKeyDirView
+    shader.uniforms.uAccent = shared.uAccent
+    shader.uniforms.uFocusCat = shared.uFocusCat
+    shader.uniforms.uHoverCat = shared.uHoverCat
+    shader.uniforms.uFocusOpacity = shared.uFocusOpacity
+    shader.uniforms.uShardCat = { value: shardColor }
+    shader.uniforms.uVariant = { value: modeVal }
+
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        /* glsl */ `
+          #include <common>
+          attribute vec3 aRestPos;
+          attribute vec3 aRestNorm;
+          varying vec3 vRestPos;
+          varying vec3 vRestNorm;
+        `,
+      )
+      .replace(
+        '#include <project_vertex>',
+        /* glsl */ `
+          #include <project_vertex>
+          vRestPos = aRestPos;
+          vRestNorm = normalize(aRestNorm);
+        `,
+      )
+
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        /* glsl */ `
+          #include <common>
+          uniform float uTime;
+          uniform vec3 uIceFrost;
+          uniform vec3 uIceBody;
+          uniform vec3 uIceSlate;
+          uniform vec3 uIceRim;
+          uniform vec3 uIceDeep;
+          uniform float uAbsorb;
+          uniform float uSubmerge;
+          uniform float uShatter;
+          uniform float uFrostOffset;
+          uniform float uFresnelPower;
+          uniform float uSubsurface;
+          uniform float uClearcoat;
+          uniform float uCaustics;
+          uniform vec3 uKeyDirView;
+          uniform vec3 uAccent;
+          uniform vec3 uFocusCat;
+          uniform vec3 uHoverCat;
+          uniform float uFocusOpacity;
+          uniform vec3 uShardCat;
+          uniform float uVariant;
+          varying vec3 vRestPos;
+          varying vec3 vRestNorm;
+        `,
+      )
+      .replace(
+        '#include <color_fragment>',
+        /* glsl */ `
+          #include <color_fragment>
+          vec3 wN = normalize(vRestNorm);
+          float wy = vRestPos.y;
+          float frostY = wy - uFrostOffset;
+
+          float snowSlope = smoothstep(0.20, 0.66, wN.y);
+          float aboveHeight = smoothstep(-10.0, 32.0, frostY);
+          float summitFrost = smoothstep(42.0, 98.0, frostY) * 0.48;
+          float frostMask = clamp(snowSlope * aboveHeight + summitFrost * (0.4 + 0.6 * snowSlope), 0.0, 1.0);
+
+          float strata = sin(wy * 0.14 + vRestPos.x * 0.045 - vRestPos.z * 0.035) * 0.5 + 0.5;
+          float facetLight = clamp(dot(wN, normalize(vec3(0.55, 0.72, 0.42))) * 0.5 + 0.5, 0.0, 1.0);
+          vec3 slateTone = mix(uIceSlate * 0.82, uIceBody * 1.12, 0.2 + 0.34 * strata + 0.46 * facetLight);
+          vec3 aboveAlbedo = mix(slateTone, uIceFrost, frostMask);
+
+          // 宽幅渐变潮湿冰带（-20..+14），带微透冷青折射光晕，消除水面锐利分割线
+          float wetWave = sin(vRestPos.x * 0.07 + vRestPos.z * 0.06) * 2.2;
+          float wetBand = exp(-pow((wy + 2.5 + wetWave) / 11.5, 2.0));
+          vec3 glacialWet = mix(uIceSlate * 0.84, vec3(0.26, 0.54, 0.72), 0.44);
+          aboveAlbedo = mix(aboveAlbedo, glacialWet, wetBand * 0.5);
+
+          vec3 subSlate = mix(uIceSlate * 0.86, uIceBody * 0.96, 0.24 + 0.36 * strata + 0.4 * facetLight);
+          float isSub = smoothstep(14.0, -34.0, wy);
+          vec3 baseAlbedo = mix(aboveAlbedo, subSlate, isSub);
+
+          // 碎裂悬浮态下对深渊块面略微提亮，确保在巨型标题前轮廓清晰雕塑感强
+          baseAlbedo = mix(baseAlbedo, mix(uIceBody * 1.08, uIceFrost, 0.4 + 0.36 * strata), uShatter * isSub * 0.68);
+
+          if (uVariant > 0.5 && uVariant < 1.5) {
+            baseAlbedo = mix(baseAlbedo, uIceFrost, 0.28);
+          } else if (uVariant > 1.5 && uVariant < 2.5) {
+            baseAlbedo = mix(baseAlbedo, uIceFrost, 0.38);
+          } else if (uVariant > 2.5) {
+            baseAlbedo = mix(baseAlbedo, uIceFrost, 0.14);
+          }
+
+          diffuseColor.rgb *= baseAlbedo;
+        `,
+      )
+      .replace(
+        '#include <opaque_fragment>',
+        /* glsl */ `
+          float ndv = saturate(abs(dot(geometryNormal, geometryViewDir)));
+          float bergFres = pow(1.0 - ndv, clamp(uFresnelPower, 1.0, 8.0));
+          float sharpRim = pow(bergFres, 1.38);
+          float aboveMask = max(smoothstep(-28.0, 16.0, vRestPos.y), uShatter);
+
+          // 1) 透光冰晶次表面内透射散射（无屏幕折射失真，完美保留三明治大字清晰度）
+          float sssWeight = clamp(uSubsurface, 0.0, 1.5);
+          if (sssWeight > 0.01) {
+            vec3 backDir = normalize(uKeyDirView + geometryNormal * 0.46);
+            float backDot = pow(saturate(dot(geometryViewDir, -backDir)), 2.35);
+            float rimScatter = 0.28 + 0.72 * pow(1.0 - ndv, 1.45);
+            vec3 shallowCyan = mix(uIceBody, vec3(0.32, 0.76, 0.96), 0.56);
+            vec3 sssTint = mix(mix(uIceBody, uIceRim, 0.52), shallowCyan, smoothstep(14.0, -96.0, vRestPos.y) * (1.0 - uShatter));
+            outgoingLight += sssTint * backDot * rimScatter * sssWeight * (0.48 + 0.16 * uShatter);
+          }
+
+          // 2) 锐利冷青晶棱轮廓高光与微弱色散边缘
+          vec3 rimDisp = uIceRim + vec3(-0.04, 0.06, 0.14) * sharpRim * clamp(uClearcoat, 0.0, 1.5) * 0.45;
+          outgoingLight += rimDisp * bergFres * (0.19 + 0.14 * clamp(uClearcoat, 0.0, 1.5)) * aboveMask;
+
+          // 3) 浅海波纹双干涉程序化焦散（仅一幕水下浅海区亮起，进入碎裂舞台自动淡隐）
+          float act1Mask = 1.0 - smoothstep(0.0, 0.52, uShatter);
+          float causticZone = smoothstep(8.0, -7.0, vRestPos.y) * smoothstep(-215.0, -32.0, vRestPos.y);
+          float causticAmt = clamp(uCaustics, 0.0, 1.5) * act1Mask * causticZone;
+          if (causticAmt > 0.004) {
+            vec2 p1 = vRestPos.xz * 0.052 + vec2(uTime * 0.19, -uTime * 0.14);
+            vec2 p2 = vRestPos.xz * 0.041 - vec2(uTime * 0.13, uTime * 0.21) + vRestPos.y * 0.018;
+            float w1 = abs(sin(p1.x + cos(p1.y * 1.35 + uTime * 0.42)) + cos(p1.y + sin(p1.x * 1.15 - uTime * 0.36)));
+            float w2 = abs(sin(p2.x * 1.3 - cos(p2.y + uTime * 0.31)) + cos(p2.y * 1.2 + sin(p2.x - uTime * 0.27)));
+            float causticNet = pow(clamp(1.0 - min(w1, w2) * 0.62, 0.0, 1.0), 3.1);
+            float upFacing = saturate(vRestNorm.y * 0.52 + 0.54);
+            vec3 causticCol = mix(vec3(0.32, 0.78, 0.96), uIceRim, 0.35);
+            outgoingLight += causticCol * causticNet * upFacing * causticAmt * 0.54;
+          }
+
+          if (uVariant > 0.5 && uVariant < 1.5) {
+            vec3 hoverRim = mix(uIceRim * 0.3, uHoverCat * 0.44 + uIceRim * 0.16, uShatter);
+            outgoingLight += hoverRim * bergFres + uIceRim * 0.09;
+          } else if (uVariant > 1.5 && uVariant < 2.5) {
+            outgoingLight += uFocusCat * bergFres * 0.48 + uIceRim * 0.14;
+          } else if (uVariant > 2.5) {
+            outgoingLight += uShardCat * bergFres * 0.38;
+          }
+
+          // 水下深渊光吸收平缓渐深（带浅海透光缓冲），随 uShatter 平滑淡出
+          float bergDepth = smoothstep(-2.0, 396.0, -vRestPos.y) * 396.0;
+          float absorbRate = mix(uAbsorb * 0.82, uAbsorb * 1.0, uSubmerge);
+          float transmit = mix(0.15 + 0.85 * exp(-bergDepth * absorbRate), 1.0, uShatter);
+          outgoingLight = mix(uIceDeep, outgoingLight, transmit);
+
+          if (uVariant > 1.5 && uVariant < 2.5) {
+            if (uFocusOpacity < 0.01) discard;
+            diffuseColor.a *= clamp(uFocusOpacity, 0.0, 1.0);
+          }
+
+          #include <opaque_fragment>
+        `,
+      )
+  }
+
+  return mat
+}
+
+/**
+ * 极地微澜海面平面（穿越水面时自动随俯仰掠角轻雾消融，避免硬切穿屏；碎裂态淡出退场）。
+ */
+export function createWaterPlaneMaterial(shared: BergUniforms): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
-    uniforms: { ...shared },
+    uniforms: {
+      uWaterTime: shared.uWaterTime,
+      uWaterOpacity: shared.uWaterOpacity,
+      uSubmerge: shared.uSubmerge,
+      uShatter: shared.uShatter,
+      uSkyHorizon: shared.uSkyHorizon,
+      uWater: shared.uWater,
+      uWaterDeep: shared.uWaterDeep,
+    },
+    transparent: true,
+    depthWrite: false,
     side: THREE.DoubleSide,
     vertexShader: /* glsl */ `
-      attribute vec3 aBary;
-      attribute vec3 aEdge;
-      varying vec3 vBary;
-      varying vec3 vEdge;
-      varying vec3 vWorldPos;
-
+      varying vec3 vWorld;
       void main() {
-        vec4 worldPos = modelMatrix * vec4(position, 1.0);
-        vWorldPos = worldPos.xyz;
-        vBary = aBary;
-        vEdge = aEdge;
-        gl_Position = projectionMatrix * viewMatrix * worldPos;
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vWorld = wp.xyz;
+        gl_Position = projectionMatrix * viewMatrix * wp;
       }
     `,
     fragmentShader: /* glsl */ `
-      uniform vec3 uSunDir;
-      uniform float uAmbient;
-      uniform vec3 uIceEdge;
-      uniform vec3 uIceRim;
-      uniform vec3 uIceBody;
-      uniform float uEdge;
-      varying vec3 vBary;
-      varying vec3 vEdge;
-      varying vec3 vWorldPos;
-      ${DEPTH_ATTENUATION}
-
-      void main() {
-        vec3 V = normalize(cameraPosition - vWorldPos);
-        vec3 N = normalize(cross(dFdx(vWorldPos), dFdy(vWorldPos)));
-        if (dot(N, V) < 0.0) N = -N;
-
-        // 体色：暗玻璃 —— 只保留足够的明暗读出朝向（体色本身接近背景）
-        float ndl = clamp(dot(N, uSunDir), 0.0, 1.0);
-        float top = clamp(N.y * 0.5 + 0.5, 0.0, 1.0);
-        vec3 col = uIceBody * (uAmbient + 0.9 * ndl + 0.35 * top * top);
-
-        // 掠射边缘：玻璃的边缘发亮
-        float fres = 1.0 - clamp(dot(N, V), 0.0, 1.0);
-        col += uIceRim * pow(fres, 3.0) * 0.3;
-        col += uIceEdge * pow(fres, 8.0) * 0.45;
-
-        // 特征棱发丝线：aEdge 标记该三角形的哪几条对边是特征棱（CPU 端按相邻面夹角判定），
-        // 每条棱只由一侧三角形画 → 1px、不叠线；重心坐标 + fwidth → 屏幕空间恒定线宽
-        vec3 fw = fwidth(vBary);
-        vec3 d = smoothstep(vec3(0.0), fw * 1.25 + 1e-5, vBary);
-        vec3 e = (1.0 - d) * vEdge;
-        float edge = max(max(e.x, e.y), e.z);
-        // 三角形缩到亚像素时淡出：否则整面都会被线填满
-        edge *= 1.0 - smoothstep(0.4, 0.85, max(max(fw.x, fw.y), fw.z));
-        col += uIceEdge * edge * uEdge;
-
-        col = bergDepthFade(col, vWorldPos.y);
-        gl_FragColor = vec4(col, 1.0);
-      }
-    `,
-  })
-}
-
-/**
- * 天空穹顶：水上给天色渐变；地平线以下压暗成水的身体。
- * 画面最远的东西，不参与任何雾。
- */
-export function createSkyMaterial(shared: BergUniforms): THREE.ShaderMaterial {
-  return new THREE.ShaderMaterial({
-    uniforms: { ...shared },
-    side: THREE.BackSide,
-    depthWrite: false,
-    vertexShader: /* glsl */ `
-      varying vec3 vDir;
-      void main() {
-        vDir = position;
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-      }
-    `,
-    fragmentShader: /* glsl */ `
-      uniform vec3 uSkyTop;
+      uniform float uWaterTime;
+      uniform float uWaterOpacity;
+      uniform float uSubmerge;
+      uniform float uShatter;
       uniform vec3 uSkyHorizon;
       uniform vec3 uWater;
       uniform vec3 uWaterDeep;
-      varying vec3 vDir;
+      varying vec3 vWorld;
 
       void main() {
-        float h = normalize(vDir).y;
-        vec3 above = mix(uSkyHorizon, uSkyTop, smoothstep(0.0, 0.55, h));
-        vec3 below = mix(uWater, uWaterDeep, 1.0 - smoothstep(-0.5, 0.0, h));
-        gl_FragColor = vec4(h > 0.0 ? above : below, 1.0);
+        if (uWaterOpacity < 0.005) discard;
+        float stageFade = 1.0 - smoothstep(0.0, 0.65, uShatter);
+        if (stageFade < 0.01) discard;
+
+        // 相机靠近 y=0 掠过水面时柔和隐去薄海面切片感
+        float camGrazing = smoothstep(2.0, 24.0, abs(cameraPosition.y));
+        if (camGrazing < 0.01) discard;
+
+        float r = length(vWorld.xz);
+        float innerFeather = smoothstep(56.0, 118.0, r);
+        float outerFade = 1.0 - smoothstep(210.0, 980.0, r);
+        float radialMask = innerFeather * outerFade;
+        if (radialMask < 0.002) discard;
+
+        float swell1 = sin(vWorld.x * 0.032 + vWorld.z * 0.018 + uWaterTime * 0.28);
+        float swell2 = cos(vWorld.x * 0.019 - vWorld.z * 0.036 - uWaterTime * 0.21);
+        float ripple = (swell1 + swell2) * 0.5;
+
+        vec3 aboveCol = mix(uWater, uSkyHorizon, 0.24 + 0.06 * ripple);
+        vec3 belowCol = mix(uWaterDeep, uSkyHorizon, 0.34 + 0.08 * ripple);
+        vec3 col = mix(aboveCol, belowCol, uSubmerge);
+
+        float opacityScale = uWaterOpacity / 0.38;
+        float baseAlpha = mix(uWaterOpacity, uWaterOpacity * 0.58, uSubmerge);
+        float alpha = radialMask * stageFade * camGrazing * (baseAlpha - 0.1 * opacityScale * smoothstep(95.0, 260.0, r) * (1.0 - uSubmerge));
+        gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.85));
       }
     `,
   })
 }
 
 /**
- * 水面 = 一条发丝线。
- *
- * 不画水面几何：用一个覆盖全屏的三角形，按像素解析求出视线与水平面的夹角 g，
- * 在 |g| / fwidth(g) < 1px 处落一条 1px 等效的水平线 —— 线宽恒定、与相机高度无关。
- * 深度写到最远（0.999），因此会被冰体正确遮挡。
+ * 水下轻量体积焦散光束层：沿浅海龙骨外围柔和向下投射微光帷幕，仅在水下第一幕激活。
  */
-export function createWaterLineMaterial(shared: BergUniforms): THREE.ShaderMaterial {
+export function createCausticShaftMaterial(shared: BergUniforms): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
-    uniforms: { ...shared },
+    uniforms: {
+      uTime: shared.uTime,
+      uSubmerge: shared.uSubmerge,
+      uShatter: shared.uShatter,
+      uCaustics: shared.uCaustics,
+      uIceRim: shared.uIceRim,
+      uWater: shared.uWater,
+    },
     transparent: true,
     depthWrite: false,
-    depthTest: true,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
     vertexShader: /* glsl */ `
-      varying vec2 vNdc;
+      varying vec2 vUv;
+      varying vec3 vWorldPos;
+      varying vec3 vWorldNormal;
       void main() {
-        vNdc = position.xy;
-        gl_Position = vec4(position.xy, 0.0, 1.0);
+        vUv = uv;
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vWorldPos = wp.xyz;
+        vWorldNormal = normalize(mat3(modelMatrix) * normal);
+        gl_Position = projectionMatrix * viewMatrix * wp;
       }
     `,
     fragmentShader: /* glsl */ `
-      uniform mat4 uProjInv;
-      uniform mat4 uCamWorld;
       uniform float uTime;
-      uniform vec3 uLineColor;
-      uniform float uLineAlpha;
-      uniform float uLinePx;
-      varying vec2 vNdc;
+      uniform float uSubmerge;
+      uniform float uShatter;
+      uniform float uCaustics;
+      uniform vec3 uIceRim;
+      uniform vec3 uWater;
+      varying vec2 vUv;
+      varying vec3 vWorldPos;
+      varying vec3 vWorldNormal;
 
       void main() {
-        vec3 viewRay = (uProjInv * vec4(vNdc, 1.0, 1.0)).xyz;
-        vec3 dir = normalize(mat3(uCamWorld) * viewRay);
-        float g = dir.y;
-        // 极轻微起伏（减弱动效下 uTime 冻结 → 静止直线）
-        g += sin(vNdc.x * 3.1 + uTime * 0.42) * 0.0009 + sin(vNdc.x * 7.3 - uTime * 0.27) * 0.0005;
-        float fw = fwidth(g) * uLinePx;
-        float px = fw > 1e-7 ? abs(g) / fw : 0.0;
-        float a = (1.0 - smoothstep(0.55, 1.5, px)) * uLineAlpha;
-        if (a < 0.004) discard;
-        gl_FragDepth = 0.999;
-        gl_FragColor = vec4(uLineColor, a);
-      }
-    `,
-  })
-}
+        float act1Mask = 1.0 - smoothstep(0.0, 0.42, uShatter);
+        float subMask = smoothstep(0.04, 0.48, uSubmerge);
+        float amt = clamp(uCaustics, 0.0, 1.5) * act1Mask * subMask;
+        if (amt < 0.005) discard;
 
-/**
- * 词条光点：屏幕空间恒定大小的实心光点（实例化四边形）。
- *
- * 片元里按像素距离画三样东西：
- *   ① 实心光点：按分类着色；关联度越高越亮、越大
- *   ② hover 扩散环：细环从光点向外扩散并淡出
- *   ③ 聚焦环：细环被「画出来」（stroke 0→1 的绘制动画），强调色
- * 强调色只出现在 hover / focus 上；其余一律是分类色。
- *
- * 实例属性（全部预分配，每帧零分配）：
- *   aPos   vec3  世界坐标
- *   aColor vec3  分类色（线性）
- *   aState vec4  (hover, focus, dim, ripple)
- *   aSize  float 关联权重 0..1
- */
-export function createStarMaterial(shared: BergUniforms): THREE.ShaderMaterial {
-  return new THREE.ShaderMaterial({
-    uniforms: {
-      ...shared,
-      uRadiusMin: { value: STAR.radiusMin },
-      uRadiusMax: { value: STAR.radiusMax },
-      uHoverScale: { value: STAR.hoverScale },
-      uFocusScale: { value: STAR.focusScale },
-    },
-    transparent: true,
-    depthWrite: false,
-    blending: THREE.AdditiveBlending,
-    vertexShader: /* glsl */ `
-      attribute vec3 aPos;
-      attribute vec3 aColor;
-      attribute vec4 aState;
-      attribute float aSize;
-      uniform float uPixelScale;
-      uniform float uRadiusMin;
-      uniform float uRadiusMax;
-      uniform float uHoverScale;
-      uniform float uFocusScale;
-      varying vec2 vLocal;
-      varying vec4 vState;
-      varying vec3 vColor;
-      varying float vRadius;
+        vec3 viewDir = normalize(cameraPosition - vWorldPos);
+        float fresEdge = pow(abs(dot(normalize(vWorldNormal), viewDir)), 1.6);
 
-      void main() {
-        vec4 mvPosition = viewMatrix * modelMatrix * vec4(aPos, 1.0);
-        float depth = max(0.001, -mvPosition.z);
-        float pxToView = uPixelScale * depth;
-        // 光点半径（px）：关联度决定大小；hover / focus 放大
-        float radius = mix(uRadiusMin, uRadiusMax, aSize)
-          * (1.0 + (uHoverScale - 1.0) * aState.x + (uFocusScale - 1.0) * aState.y);
-        // 四边形半边长要盖住光点 + 扩散环 + 聚焦环（half 是 GLSL 保留字，不能当变量名）
-        float quadHalf = radius + 16.0;
-        mvPosition.xy += position.xy * quadHalf * pxToView;
-        vLocal = position.xy * quadHalf;
-        vState = aState;
-        vColor = aColor;
-        vRadius = radius;
-        gl_Position = projectionMatrix * mvPosition;
-      }
-    `,
-    fragmentShader: /* glsl */ `
-      uniform vec3 uStar;
-      uniform vec3 uAccent;
-      varying vec2 vLocal;
-      varying vec4 vState;
-      varying vec3 vColor;
-      varying float vRadius;
+        float vFade = smoothstep(0.0, 0.72, vUv.y) * smoothstep(1.0, 0.86, vUv.y);
+        float ang = vUv.x * 6.2831853;
+        float streak1 = sin(ang * 7.0 + uTime * 0.24) * 0.5 + 0.5;
+        float streak2 = sin(ang * 11.0 - uTime * 0.19 + 1.4) * 0.5 + 0.5;
+        float rays = pow(streak1 * 0.58 + streak2 * 0.42, 2.2);
 
-      void main() {
-        float d = length(vLocal);
-        float hover = vState.x;
-        float focus = vState.y;
-        float dim = vState.z;
-        float ripple = vState.w;
-
-        // ① 实心光点：边缘 0.7px 抗锯齿 + 一圈极淡的辉光
-        float core = 1.0 - smoothstep(vRadius - 0.7, vRadius + 0.7, d);
-        float glow = exp(-d * d / (vRadius * vRadius * 5.0)) * 0.35;
-        // 被隔离（非当前词条的邻域）时压暗
-        float alpha = (core + glow * (1.0 - core)) * mix(1.0, 0.1, dim);
-
-        // ② hover 扩散环
-        float rr = vRadius + 2.5 + ripple * 9.0;
-        float ringA = (1.0 - smoothstep(0.45, 1.25, abs(d - rr))) * (1.0 - ripple) * (1.0 - ripple) * hover;
-
-        // ③ 聚焦环：细环被画出来（stroke 0→1）
-        float fr = vRadius + 6.5;
-        float frac = fract(atan(vLocal.y, vLocal.x) / 6.2831853 + 0.25);
-        float drawn = 1.0 - smoothstep(focus - 0.05, focus, frac);
-        float focusA = (1.0 - smoothstep(0.45, 1.25, abs(d - fr))) * drawn;
-
-        float accentMix = clamp(max(hover * 0.9, focus), 0.0, 1.0);
-        vec3 col = mix(mix(uStar, vColor, 0.72), uAccent, accentMix);
-        float a = max(alpha, max(ringA * 0.85, focusA * 0.95));
-        if (a < 0.004) discard;
-        // 加法混合（three: SRC_ALPHA, ONE）→ 输出非预乘颜色，亮度只乘一次 alpha
-        gl_FragColor = vec4(col, a);
-      }
-    `,
-  })
-}
-
-/**
- * 关联丝线：一次 draw call 的线段。
- *
- * 每条边两个顶点，各带 (自己这一端的序号, 另一端的序号, 边权重)。片元里按「当前高亮的节点序号」
- * 判断这条边是否属于邻域：属于 → 强调色高亮；否则保持极淡的底网。
- * 高亮判定放在 GPU 上做（uniform 传一组高亮序号），CPU 每帧零分配。
- *
- * 顶点属性：
- *   position vec3 本端位置
- *   aSelf   float 本端的节点序号
- *   aOther  float 另一端的节点序号
- *   aWeight float 边权重（0..1 归一化）
- */
-export function createThreadMaterial(shared: BergUniforms): THREE.ShaderMaterial {
-  const MAX_HIGHLIGHT = 24
-  return new THREE.ShaderMaterial({
-    uniforms: {
-      ...shared,
-      uWebAlpha: { value: 0.05 },
-      uFocusAlpha: { value: 0.85 },
-      uFocusOn: { value: 0 },
-      uHighlight: { value: new Float32Array(MAX_HIGHLIGHT).fill(-1) },
-      uHighlightCount: { value: 0 },
-    },
-    transparent: true,
-    depthWrite: false,
-    blending: THREE.AdditiveBlending,
-    vertexShader: /* glsl */ `
-      attribute float aOther;
-      attribute float aWeight;
-      attribute float aSelf;
-      uniform float uFocusOn;
-      uniform float uHighlight[${MAX_HIGHLIGHT}];
-      uniform float uHighlightCount;
-      uniform float uWebAlpha;
-      uniform float uFocusAlpha;
-      varying float vAlpha;
-      varying float vIsFocus;
-
-      void main() {
-        // 这条边是否有一端在当前邻域里
-        float hot = 0.0;
-        for (int i = 0; i < ${MAX_HIGHLIGHT}; i++) {
-          if (float(i) >= uHighlightCount) break;
-          float h = uHighlight[i];
-          if (abs(h - aSelf) < 0.5 || abs(h - aOther) < 0.5) hot = 1.0;
-        }
-        vIsFocus = hot;
-        // 底网：无高亮时按权重给一点层次（强关联更亮）；
-        //       有高亮时整体压到 0.25 —— 邻域丝线必须和底网拉开一个数量级才读得出「谁和谁有关」
-        float web = uWebAlpha * (0.4 + 0.6 * aWeight) * mix(1.0, 0.25, uFocusOn);
-        vAlpha = mix(web, uFocusAlpha * (0.45 + 0.55 * aWeight), hot);
-        gl_Position = projectionMatrix * viewMatrix * modelMatrix * vec4(position, 1.0);
-      }
-    `,
-    fragmentShader: /* glsl */ `
-      uniform vec3 uThread;
-      uniform vec3 uAccent;
-      varying float vAlpha;
-      varying float vIsFocus;
-
-      void main() {
-        vec3 col = mix(uThread, uAccent, vIsFocus * 0.85);
-        // 加法混合（three: SRC_ALPHA, ONE）→ 输出非预乘颜色
-        gl_FragColor = vec4(col, vAlpha);
+        vec3 col = mix(vec3(0.24, 0.68, 0.92), uIceRim, 0.36);
+        float alpha = rays * vFade * fresEdge * amt * 0.068;
+        if (alpha < 0.001) discard;
+        gl_FragColor = vec4(col, alpha);
       }
     `,
   })

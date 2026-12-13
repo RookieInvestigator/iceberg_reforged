@@ -123,13 +123,15 @@
     body:has(> #app:not(:empty)) > #app-shield:not(.is-nav-active) * {
       animation: none !important;
     }
-    /* JS 禁用时：隐藏加载页，展示静态站点说明（利于爬虫与无 JS 用户） */
+    /* JS 禁用时：隐藏加载页。预渲染的静态正文已在 #app 里，这里的提示只作一行窄条，
+       绝不能全屏覆盖（旧版 position:fixed;inset:0 把 1508 条词条正文全盖住，爬虫/无 JS
+       用户只看到「需要启用 JavaScript」，是零收录的元凶之一）。 */
     .noscript-main {
-      position: fixed; inset: 0; z-index: 100021; background: #05080e; color: #fff;
-      display: flex; flex-direction: column; align-items: center; justify-content: center;
-      padding: 24px; text-align: center; font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+      position: relative; z-index: 1; background: #0d1420; color: #fff;
+      padding: 10px 24px; text-align: center; font: 400 13px/1.7 system-ui, -apple-system, "Segoe UI", sans-serif;
+      border-bottom: 1px solid rgba(255,255,255,.08);
     }
-    .noscript-main p { max-width: 34em; line-height: 1.8; color: #b8c6d8; }
+    .noscript-main p { margin: 0; color: #b8c6d8; }
     .noscript-main a { color: #7cc0ff; }
   </style>
 </head>
@@ -144,11 +146,7 @@
   </div>
   <noscript>
     <style>#app-shield { display: none; }</style>
-    <main class="noscript-main">
-      <h1>中文兔子洞冰山图</h1>
-      <p>社区共建的中文怪谈、都市传说、未解之谜与冷知识档案，收录 __TOTAL_ENTRIES__ 词条。词条顺序为共创过程中自然形成的排布，不代表任何属性上的高低差异。本站需要启用 JavaScript 才能浏览完整冰山图。</p>
-      <p><a href="%BASE_URL%">进入首页</a> · <a href="%BASE_URL%handbook/">手册</a> · <a href="%BASE_URL%category/folklore/">分类</a></p>
-    </main>
+    <div class="noscript-main"><p>下方为静态正文。启用 JavaScript 可浏览完整交互版冰山图 · <a href="%BASE_URL%handbook/">手册</a> · <a href="%BASE_URL%category/folklore/">分类</a></p></div>
   </noscript>
   <div id="app"></div>
   <script type="module" src="/src/main.ts"></script>

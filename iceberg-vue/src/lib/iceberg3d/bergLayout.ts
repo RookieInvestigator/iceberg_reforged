@@ -216,14 +216,13 @@ export function computeBergLayout(
 
   sim.tick(opt.ticks)
 
-  // 收尾：最后再硬约束一次，保证输出严格落在合法区间内（不依赖仿真是否完全收敛）
-  return simNodes.map((nd) => {
+  // 先做一轮合法壳层落位，再对极近重叠对沿切向轻推分离，最后再执行一次严格表面硬约束
+  const clampNode = (nd: SimNode): BergLayoutNode => {
     const x = nd.x ?? 0
     const z = nd.z ?? 0
     const y = clampToTierBand(nd.y ?? nd.targetY, nd.tier, shape)
     const r = Math.hypot(x, z)
     const theta = r < 1e-6 ? 0 : Math.atan2(z, x)
-    // 下界用**真实表面**（不是包络）：节点必须贴在冰体之外，净空从真实表面起算
     const minR = bergSurfaceRadiusAt(y, theta, shape) + shape.clearance
     const maxR = minR + (y > shape.waterY ? shape.aboveSpan : shape.belowSpan)
     const clamped = r < 1e-6 ? minR : Math.min(maxR, Math.max(minR, r))
@@ -235,7 +234,42 @@ export function computeBergLayout(
       z: z * k,
       w: nd.w,
     }
-  })
+  }
+
+  let placed = simNodes.map(clampNode)
+  const minSep = Math.max(2.4, opt.collideRadius * 0.4)
+  for (let pass = 0; pass < 3; pass++) {
+    let moved = false
+    for (let i = 0; i < n; i++) {
+      for (let j = i + 1; j < n; j++) {
+        const dx = placed[j].x - placed[i].x
+        const dy = placed[j].y - placed[i].y
+        const dz = placed[j].z - placed[i].z
+        const dist = Math.hypot(dx, dy, dz)
+        if (dist >= minSep) continue
+        moved = true
+        const push = (minSep - dist) * 0.56
+        if (dist < 1e-4) {
+          simNodes[j].x = placed[j].x + push
+          simNodes[j].y = placed[j].y + 0.5
+        } else {
+          const ux = (dx / dist) * push
+          const uy = (dy / dist) * push
+          const uz = (dz / dist) * push
+          simNodes[i].x = placed[i].x - ux
+          simNodes[i].y = placed[i].y - uy
+          simNodes[i].z = placed[i].z - uz
+          simNodes[j].x = placed[j].x + ux
+          simNodes[j].y = placed[j].y + uy
+          simNodes[j].z = placed[j].z + uz
+        }
+      }
+    }
+    if (!moved) break
+    placed = simNodes.map(clampNode)
+  }
+
+  return placed
 }
 
 /** 把 y 钳制到该 tier 的带内（水上带不越过水面、水下带不越过海床） */

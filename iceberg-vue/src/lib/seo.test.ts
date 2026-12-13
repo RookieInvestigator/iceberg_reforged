@@ -27,14 +27,21 @@ describe('seo helpers', () => {
 
   it('resolveRouteSeo 为主要公开路由生成差异化标题与描述', () => {
     const home = resolveRouteSeo('/')
+    const homeNav = resolveRouteSeo('/home')
     const stars = resolveRouteSeo('/stars')
+    const view3d = resolveRouteSeo('/3d')
     const cat = resolveRouteSeo('/category/urban-legend/', { slug: 'urban-legend' })
     const badCat = resolveRouteSeo('/category/not-exists/', { slug: 'not-exists' })
     const missing = resolveRouteSeo('/no-such-page')
 
     expect(home.title).toContain(SITE_NAME)
+    // /home 是导航中心，保留页面但 canonical 归一到主图，避免双首页分散权重
+    expect(homeNav.canonicalPath).toBe('/')
     expect(stars.title).toContain('词条星图')
     expect(stars.canonicalPath).toBe('/stars/')
+    expect(view3d.title).toContain('3D 冰山')
+    expect(view3d.canonicalPath).toBe('/3d/')
+    expect(view3d.noindex).toBeUndefined()
     expect(cat.title).toContain('都市传说')
     expect(cat.noindex).toBeUndefined()
     expect(badCat.noindex).toBe(true)

@@ -164,37 +164,47 @@ function stripFrontmatter(src: string): string {
 
 function homeHtml(): string {
   const total = assembledItems.length
-  // 全量标题直出：每层只放前 8 条会让全站 HTML 只覆盖 68/1461（4.7%）词条标题，
-  // 首页对内链毫无贡献。12909 字符标题全进 HTML 后，首页才是真正的内链枢纽。
-  //
-  // ① 一行一条：单行挤 1461 个元素时 deflate 的历史窗口（32KB）会在一条超长行里
-  //    不停滚动而错开同位置结构；换行后每行的重复前缀落在窗口内的同一偏移上。
-  // ② 这里刻意**不用链接**。词条没有独立 URL（深链是 #id），`href="#id"` 原本指向
-  //    本页并不存在的 id，是 1461 个死锚点；补 id 能修好，但同一串十六进制会在一个
-  //    词条里出现两次，而随机十六进制几乎压不动 —— 实测 gzip 从 42.2KB 涨到 45.6KB。
-  //    这些锚点在客户端接管时会被整块替换掉，本来也不承担导航，故直接输出纯文本。
-  //    真正的内链交给上方 15 条分类导航（那是可查可跳的真 URL）。
+  // 首页 = 这张冰山图唯一的「整图详情」页，承担整图的内容直出与内链枢纽职责。
+  // 以前首页只直出 1500 个标题（57KB），爬虫看不到任何正文语境，搜具体事件永远命中不了。
+  // 现在每条用 <article> + 标题链接 + 分类 + 正文前 120 字摘要直出：
+  //   - 真人访问时 Vue 接管渲染沉浸式冰山图，这份静态快照只给爬虫/无 JS 访客；
+  //   - gzip 后约 110KB（实测 437KB raw × 25%），与分类页 126KB 同量级，不会卡；
+  //   - 链接指向 `/#<id>` 主图深链（与分类页一致），客户端接管后按 hash 弹详情。
+  // 正文摘要让「夜间公交车 / 老者 / 真相」这类长尾词在首页就能命中。
   const sections = (data.tierOrder || [])
     .map((tierName) => {
-      const items = data.tiers[tierName] || []
-      // 样式挂在容器上：1461 条标题若各带 class，光是重复的属性就多出 150KB
-      const links = items.map((it) => esc(it.title)).join('\n')
-      return `<section class="py-4 border-t border-white/5">
-        <h2 class="text-sm font-bold tracking-[0.2em] text-gray-100">${esc(tierName)} <span class="font-normal text-gray-500">${items.length} 条</span></h2>
-        <p class="mt-2 text-xs leading-7 text-gray-400">
-${links}
-        </p>
+      const items = (data.tiers[tierName] || []) as Array<{ id: string }>
+      const idSet = new Set(items.map((it) => it.id))
+      const full = assembledItems.filter((it) => idSet.has(it.id))
+      const articles = full
+        .map((it) => {
+          const cats = itemCategories(it as never)
+          const primary = cats[0] || it.category || ''
+          const tags = cats.slice(1).join(' · ')
+          const body = toPlainText(it.desc || '').trim().slice(0, 120)
+          const meta = [it.tier, primary, tags].filter(Boolean).join(' · ')
+          return `<article class="cat">
+  <h3><a href="${base}#${esc(it.id)}">${esc(it.title)}</a></h3>
+  <p class="tags">${esc(meta)}</p>
+  <p class="desc">${body ? esc(body) : '此词条尚待补充描述'}</p>
+</article>`
+        })
+        .join('\n')
+      return `<section class="tier">
+        <h2>${esc(tierName)} <span class="n">${full.length} 条</span></h2>
+${articles}
       </section>`
     })
     .join('')
 
-  return `<div class="max-w-3xl mx-auto px-6 py-10 text-white">
-    <h1 class="text-2xl font-black tracking-wider">${SITE}</h1>
-    <p class="mt-4 text-sm leading-7 text-gray-400 whitespace-pre-wrap">${esc(data.introText || '')}</p>
-    <p class="mt-3 text-xs text-gray-500">${total} 词条 · ${data.tierOrder.length} 层级 · ${CATEGORY_NAMES.length} 分类</p>
+  return `<style>${SHELL_CSS}</style><div class="wrap">
+    <h1>${SITE}</h1>
+    <p class="intro">${esc(data.introText || '')}</p>
+    <p class="meta">${total} 词条 · ${data.tierOrder.length} 层级 · ${CATEGORY_NAMES.length} 分类</p>
     ${nav()}
     ${categoryNavHtml()}
     ${sections}
+    ${nav()}
   </div>`
 }
 
@@ -216,9 +226,9 @@ nav{display:flex;flex-wrap:wrap;gap:6px 14px;margin:18px 0;font-size:14px}
 nav .n{color:#8a8f96}
 .meta{font-size:12px;color:#7a7f86}
 .tier{margin-top:22px;padding-top:14px;border-top:1px solid rgba(255,255,255,.07)}
-.tier p{margin:6px 0 0;font-size:13px;line-height:1.9;color:#a9aeb5}
-.cat{margin-top:26px;padding-top:14px;border-top:1px solid rgba(255,255,255,.07)}
-.cat h2{font-size:15px;margin-bottom:2px}
+.tier h2 .n{font-weight:400;color:#7a7f86}
+.cat{margin-top:14px}
+.cat h2,.cat h3{font-size:15px;margin:0 0 2px}
 .cat .desc{margin:6px 0 0;font-size:14px;line-height:1.85;color:#b6bbc2;white-space:pre-line}
 .cat .tags{margin:2px 0 0;font-size:12px;color:#7a7f86}
 .intro{white-space:pre-wrap;color:#a9aeb5;font-size:14px}
@@ -462,6 +472,16 @@ function starsHtml(): string {
   </div>`
 }
 
+function berg3dHtml(): string {
+  return `<div class="max-w-3xl mx-auto px-6 py-10 text-white">
+    <h1 class="text-2xl font-black tracking-wider">3D 冰山</h1>
+    <p class="mt-3 text-sm leading-7 text-gray-400">在三维暗曜石冰晶空间中环绕浏览 ${TOTAL_ITEMS} 条中文兔子洞词条与语义连线，按深渊层级漫游探索。需要启用 JavaScript 与 WebGL2。</p>
+    <p class="mt-4 text-sm"><a href="${base}" class="text-sky-300 hover:text-sky-200">← 返回冰山图</a></p>
+    ${categoryNavHtml()}
+    ${nav()}
+  </div>`
+}
+
 export async function prerender({ url }: { url: string }) {
   // /dive 已并入 /3d（潜航模式移除），不参与预渲染与 sitemap
   const categoryRoutes = CATEGORY_NAMES.map((name) => `/category/${categorySlug(name)}`)
@@ -494,11 +514,13 @@ export async function prerender({ url }: { url: string }) {
     }
   }
   if (url === '/home') {
-    const canonical = canonicalUrl('/home')
+    // /home 是站内导航中心，保留页面；canonical 归一到主图 /，避免双首页分散权重。
+    // 因此从 sitemap 移除 /home/（见 public/sitemap.xml），但保留预渲染产物供站内跳转。
+    const canonical = canonicalUrl('/')
     return {
       html: homeNavHtml(),
       links: baseLinks,
-      head: headFor('/home', `首页 · ${SITE}`, `中文兔子洞冰山图站点导航：快速进入 ${TOTAL_ITEMS} 条词条主图、古籍线装书、词条星图、3D 冰山与历史上的今天档案库。`, {
+      head: headFor('/', `首页 · ${SITE}`, `中文兔子洞冰山图站点导航：快速进入 ${TOTAL_ITEMS} 条词条主图、古籍线装书、词条星图、3D 冰山与历史上的今天档案库。`, {
         jsonLd: {
           '@context': 'https://schema.org',
           '@type': 'CollectionPage',
@@ -708,20 +730,29 @@ export async function prerender({ url }: { url: string }) {
     }
   }
   if (url === '/3d') {
-    // 暂时关闭：静态壳换成维护页 + noindex（不再对外宣传已下线的 3D 场景）
     const canonical = canonicalUrl('/3d')
+    const desc = `在三维暗曜石冰晶空间中环绕浏览 ${TOTAL_ITEMS} 条中文兔子洞词条与语义连线，按深渊层级漫游探索。`
     return {
-      html: maintenanceHtml('3D 冰山', '3D 冰山暂时关闭整理中，恢复后会重新开放。可先浏览冰山图与术语表。'),
+      html: berg3dHtml(),
       links: baseLinks,
-      head: headFor('/3d', `3D 冰山维护中 · ${SITE}`, '3D 冰山暂时关闭整理中，恢复后会重新开放。', {
-        noindex: true,
+      head: headFor('/3d', `3D 冰山 · ${SITE}`, desc, {
         jsonLd: {
           '@context': 'https://schema.org',
-          '@type': 'WebPage',
-          name: `3D 冰山维护中 · ${SITE}`,
+          '@type': 'WebApplication',
+          name: `3D 冰山 · ${SITE}`,
+          applicationCategory: 'ReferenceApplication',
+          operatingSystem: 'All',
           url: canonical,
-          inLanguage: 'zh-CN',
+          description: clampDesc(desc),
+          offers: { '@type': 'Offer', price: '0', priceCurrency: 'CNY' },
           isPartOf: { '@type': 'WebSite', name: SITE, url: SITE_ORIGIN + '/' },
+          breadcrumb: {
+            '@type': 'BreadcrumbList',
+            itemListElement: [
+              { '@type': 'ListItem', position: 1, name: '冰山图', item: SITE_ORIGIN + '/' },
+              { '@type': 'ListItem', position: 2, name: '3D 冰山', item: canonical },
+            ],
+          },
         },
       }),
     }

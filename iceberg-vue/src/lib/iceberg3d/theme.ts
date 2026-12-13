@@ -1,34 +1,30 @@
 /**
- * 3D 冰山 —— 设计真源（WebGL 侧唯一）。
+ * 3D 冰山 —— 极地暮色 × 哑光板岩霜雪设计真源（WebGL 侧唯一）。
  *
- * 方向：**暗玻璃冰山 + 发光词条**。
- * - 冰山是冷色的暗玻璃：体色接近背景，只有棱线与掠射边缘发亮 —— 它是「容器」，不是主角；
- * - 词条是画面里最亮的东西：按分类着色的小光点，亮度/大小由关联度决定；
- * - 「当前 / 锁定」用站点强调色（橙），与全站一致；冰蓝只属于冰与水；
- * - 界面层不另起一套颜色：文字透明度、圆角、缓动、字号全部走站点令牌
- *   （`--white-XX` / `--color-accent` / `--radius-*` / `--ease-*` / `--font-*`），
- *   本文件只导出 WebGL 需要的颜色与弹簧参数（canvas JS 颜色不在站点 CSS 令牌约束内）。
- *
- * 约束：材质 / 后处理只从这里取值，禁止在 shader 里写死颜色。
+ * 方向：**极地暮色渐入深海幽渊 + 哑光建筑板岩与霜雪冰岩**。
+ * - 零全屏泛光（No Bloom）、零棱线荧光：完全依靠雕塑体面转折与极地侧逆光塑形；
+ * - 水上极夜冷灰蓝暮色天穹，跨越海面平滑过渡至墨青深海雾效；
+ * - 空间词条仅显示当前活跃层级的克制实色标点，仅焦点时显露直连邻域细线。
  */
 
-/** WebGL 调色板（sRGB 十六进制） */
 export const PALETTE = {
-  /** 天空：顶 / 地平线 */
-  skyTop: '#04060A',
-  skyHorizon: '#0B1522',
-  /** 水的身体：近 / 远 */
-  water: '#07131E',
-  waterDeep: '#020509',
-  /** 冰体：体色（暗玻璃）/ 棱线 / 掠射边缘 / 深水衰减 */
-  ice: '#070D15',
-  iceEdge: '#6FB6EE',
-  iceRim: '#B8DDFB',
-  iceDeep: '#020509',
-  /** 词条光点：默认色（无分类色时）与关联丝线 */
-  star: '#FFFFFF',
-  thread: '#BFD9F2',
-  /** 唯一强调色：站点橙（当前 / 锁定 / hover） */
+  /** 极地暮色天空：天顶 / 地平线薄雾 */
+  skyTop: '#111D2B',
+  skyHorizon: '#567088',
+  /** 深海幽渊水体：表层冷青 / 深渊近黑 */
+  water: '#0C2132',
+  waterDeep: '#03070E',
+  /** 冰山哑光材质：受光霜雪 / 冰岩体色 / 背阴板岩 / 水线边缘高光 / 掠射薄雾 / 深水吸收 */
+  iceFrost: '#DFE7EF',
+  ice: '#788FA4',
+  iceSlate: '#243546',
+  iceEdge: '#A9C2D6',
+  iceRim: '#C8DAE8',
+  iceDeep: '#040B14',
+  /** 空间标点与焦点邻域细线 */
+  star: '#F4F7FA',
+  thread: '#9AB2C7',
+  /** 唯一强调色：站点橙（当前焦点 / hover / 活跃刻度） */
   accent: '#FF6A06',
   accentBright: '#FF9A3C',
 } as const
@@ -36,63 +32,56 @@ export const PALETTE = {
 export type PaletteKey = keyof typeof PALETTE
 
 /**
- * 动效：统一用临界阻尼弹簧（相机、节点状态、指示器共用同一套手感）。
- * stiffness / damping / mass 供 JS 弹簧使用；CSS 过渡走站点 `--ease-*`。
+ * 动效：临界阻尼弹簧家族
  */
 export const MOTION = {
-  /** 默认：节点状态、指示器 */
   spring: { stiffness: 170, damping: 26, mass: 1 },
-  /** 相机飞行：更重 */
-  springCamera: { stiffness: 70, damping: 16.8, mass: 1 },
-  /** 小元素：略快 */
+  springCamera: { stiffness: 46, damping: 13.6, mass: 1 },
+  springPreface: { stiffness: 112, damping: 23.2, mass: 1 },
   springSnappy: { stiffness: 260, damping: 30, mass: 1 },
-  /** 开场推近：最慢最重的一档 */
-  springEstablish: { stiffness: 14, damping: 7.5, mass: 1 },
+  springEstablish: { stiffness: 16, damping: 8, mass: 1 },
+  /** 滚轮下潜滑轨阻尼：丝滑且具雕塑惯性 */
+  springScroll: { stiffness: 72, damping: 17.0, mass: 1 },
 } as const
 
 export type SpringConfig = { stiffness: number; damping: number; mass: number }
 
-/** 后处理：Bloom 只让光点与冰棱轻微溢出，不把整片画面糊成一片光 */
+/** 色调映射与渲染参数（彻底关闭 Bloom 泛光） */
 export const POST = {
-  bloomStrength: 0.42,
-  bloomRadius: 0.5,
-  bloomThreshold: 0.72,
-  exposure: 1.04,
+  bloomStrength: 0,
+  bloomRadius: 0,
+  bloomThreshold: 1,
+  exposure: 1.02,
 } as const
 
-/** 相机：视场角与距离范围（世界单位） */
+/** 相机：视场角与距离范围 */
 export const CAMERA = {
-  fov: 38,
+  fov: 36,
   near: 1,
-  far: 2600,
-  minDistance: 70,
-  maxDistance: 760,
+  far: 2800,
+  minDistance: 45,
+  maxDistance: 960,
 } as const
 
-/** 节点光点：像素尺寸（与视距无关，恒定屏幕大小） */
+/** 空间锚点：屏幕空间恒定大小实色标点 */
 export const STAR = {
-  /** 最小 / 最大半径（px） */
-  radiusMin: 1.3,
-  radiusMax: 3.4,
-  /** hover / focus 时的放大倍数 */
-  hoverScale: 1.5,
-  focusScale: 1.9,
-  /** 拾取命中半径（px，不含光点自身半径）：桌面 / 触屏 */
-  pickRadius: 12,
-  pickRadiusCoarse: 22,
+  radiusMin: 2.1,
+  radiusMax: 3.6,
+  hoverScale: 1.45,
+  focusScale: 1.75,
+  pickRadius: 13,
+  pickRadiusCoarse: 23,
 } as const
 
-/** 关联丝线：全量底网透明度 / 邻域高亮透明度 */
+/** 关联丝线：常态完全隐藏（webAlpha = 0），仅在聚焦词条时显示其直接邻域细线 */
 export const THREAD = {
-  webAlpha: 0.028,
-  focusAlpha: 0.8,
+  webAlpha: 0,
+  focusAlpha: 0.72,
 } as const
 
-/** 等宽数字字体栈（界面层读数用；正文用站点 --font-sans） */
 export const FONT_MONO =
   '"JetBrains Mono", "SF Mono", ui-monospace, Menlo, Consolas, "Noto Sans SC", monospace'
 
-/** 生成 CSS 变量：界面层在根元素上一次性注入，只注入 WebGL 侧需要同步的量 */
 export function cssVars(): Record<string, string> {
   return {
     '--berg-font-mono': FONT_MONO,

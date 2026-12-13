@@ -121,6 +121,16 @@ export class CameraFlight {
     this.applyPose()
   }
 
+  /** 若当前不在飞行中，从实际相机位姿同步弹簧起点，彻底消除起步跳变 */
+  syncFromCurrent(pos: THREE.Vector3, look: THREE.Vector3): void {
+    if (this.active) return
+    snapSpring(this.angle, Math.atan2(pos.z, pos.x))
+    snapSpring(this.radius, Math.hypot(pos.x, pos.z))
+    snapSpring(this.height, pos.y)
+    this.lookSpring.snap(look.x, look.y, look.z)
+    this.look.copy(look)
+  }
+
   /**
    * 飞向目标位姿（可随时打断：只改目标，速度保留）。
    * 角度按最短弧线收敛，半径下限保证不穿模。
@@ -211,12 +221,13 @@ export class CameraFlight {
       return
     }
 
+    const stepDt = Math.min(dt, 0.033)
     if (this.active) {
-      stepSpring(this.angle, this.cfg, dt)
-      stepSpring(this.radius, this.cfg, dt)
-      stepSpring(this.height, this.cfg, dt)
-      stepSpring(this.parallax, this.cfg, dt)
-      this.lookSpring.step(this.cfg, dt)
+      stepSpring(this.angle, this.cfg, stepDt)
+      stepSpring(this.radius, this.cfg, stepDt)
+      stepSpring(this.height, this.cfg, stepDt)
+      stepSpring(this.parallax, this.cfg, stepDt)
+      this.lookSpring.step(this.cfg, stepDt)
       this.applyPose()
 
       this.active =
@@ -228,8 +239,8 @@ export class CameraFlight {
     }
 
     if (this.offsetActive) {
-      stepSpring(this.offsetX, MOTION.spring, dt)
-      stepSpring(this.offsetY, MOTION.spring, dt)
+      stepSpring(this.offsetX, MOTION.spring, stepDt)
+      stepSpring(this.offsetY, MOTION.spring, stepDt)
       this.applyOffsets()
       this.finishOffsets()
     }

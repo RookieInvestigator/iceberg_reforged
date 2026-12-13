@@ -75,6 +75,7 @@ const CC_URL = 'https://creativecommons.org/licenses/by-sa/4.0/deed.zh-hans'
     <nav class="v3-colo-nav">
       <RouterLink to="/">{{ t('navIceberg') }}</RouterLink>
       <RouterLink to="/home">{{ t('navHome') }}</RouterLink>
+      <RouterLink to="/3d">{{ t('homeCta2Title') }}</RouterLink>
       <RouterLink to="/handbook">{{ t('handbookTitle') }}</RouterLink>
       <RouterLink to="/on-this-day">{{ t('navOnThisDay') }}</RouterLink>
       <button type="button" class="v3-colo-linklike" @click="showBulletin = true">{{ t('bulletinLink') }}</button>

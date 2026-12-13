@@ -28,9 +28,8 @@ const router = createRouter({
     // 与 3D 冰山同为沉浸式全屏画面。旧路径 /words 保留重定向，老链接不 404。
     { path: '/stars',        component: () => import('../views/WordsView.vue'), meta: { immersive: true } },
     { path: '/words',        redirect: '/stars' },
-    // 3D 冰山：暂时关闭，改为维护页（Iceberg3DView 与整个引擎保留，恢复时换回来）。
-    // 潜航模式已移除，旧书签 /dive 与 ?mode=dive 仍回到本页（现在显示维护页）。
-    { path: '/3d',           component: () => import('../views/Iceberg3DMaintenanceView.vue'), meta: { immersive: true } },
+    // 3D 冰山：极简暗曜石沉浸式 3D 空间视图；旧书签 /dive 保留重定向。
+    { path: '/3d',           component: () => import('../views/Iceberg3DView.vue'), meta: { immersive: true } },
     { path: '/dive',         redirect: '/3d' },
     { path: '/:pathMatch(.*)*', component: () => import('../views/NotFoundView.vue') },
   ],

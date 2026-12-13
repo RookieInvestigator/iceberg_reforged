@@ -8,6 +8,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { createHash } from 'node:crypto'
 import siteConfig from './site.config.json'
+import { categorySlug } from './src/lib/iceberg/categorySlug'
 import { createDataCompilerPlugin } from './vite-plugins/dataCompiler'
 import { createDevWorkbenchPlugins } from './vite-plugins/devWorkbench'
 import { createPreloadPlugins } from './vite-plugins/preload'
@@ -21,10 +22,12 @@ const DATA_HASH = (() => {
   return createHash('sha256').update(JSON.stringify(raw.tiers ?? {})).digest('hex')
 })()
 
-const META_TOTAL = (() => {
-  const meta = JSON.parse(fs.readFileSync(path.resolve(__dirname, 'src/data/meta.json'), 'utf-8'))
-  return Number(meta.total) || 0
-})()
+const META = JSON.parse(fs.readFileSync(path.resolve(__dirname, 'src/data/meta.json'), 'utf-8')) as {
+  generatedAt: number
+  total: number
+  categoryColors?: Record<string, string>
+}
+const META_TOTAL = Number(META.total) || 0
 
 const CF_ANALYTICS_TOKEN = 'ab9b42c938f9456988f0d5bb4a4bd191'
 const BASE = process.env.GITHUB_ACTIONS ? '/iceberg_reforged/' : '/'
@@ -43,6 +46,8 @@ export default defineConfig({
       siteOrigin: SITE_ORIGIN,
       dataHash: DATA_HASH,
       metaTotal: META_TOTAL,
+      metaGeneratedAt: Number(META.generatedAt) || 0,
+      categorySlugs: Object.keys(META.categoryColors || {}).map((name) => ({ name, slug: categorySlug(name) })),
       cfAnalyticsToken: CF_ANALYTICS_TOKEN,
     }),
     vitePrerenderPlugin({

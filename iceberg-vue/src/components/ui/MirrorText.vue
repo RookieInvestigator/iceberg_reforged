@@ -6,16 +6,17 @@
  * 逐字翻转而不是整串翻转 —— 整串 scaleX(-1) 会把字序倒过来。
  */
 import { computed } from 'vue'
-import { splitMirror } from '../../lib/iceberg/mirror'
+import { splitRenderTokens } from '../../lib/iceberg/mirror'
 
-const props = defineProps<{ text: string }>()
+const props = defineProps<{ text: string; squeeze?: boolean }>()
 
-const segments = computed(() => splitMirror(props.text))
+const tokens = computed(() => splitRenderTokens(props.text, props.squeeze))
 </script>
 
 <template>
-  <template v-for="(seg, si) in segments" :key="si">
+  <template v-for="(seg, si) in tokens" :key="si">
     <span v-if="seg.mirror" class="mir-seq"><span v-for="(ch, ci) in seg.text" :key="ci" class="mir">{{ ch }}</span></span>
+    <span v-else-if="seg.squeeze" class="pz" :class="`pz-${seg.squeeze}`">{{ seg.text }}</span>
     <template v-else>{{ seg.text }}</template>
   </template>
 </template>
@@ -25,5 +26,24 @@ const segments = computed(() => splitMirror(props.text))
 .mir {
   display: inline-block;
   transform: scaleX(-1);
+}
+
+.pz {
+  display: inline-block;
+  font-feature-settings: normal;
+}
+
+.pz-open {
+  margin-left: -0.36em;
+  margin-right: -0.04em;
+}
+
+.pz-close {
+  margin-left: -0.04em;
+  margin-right: -0.36em;
+}
+
+.pz-mid {
+  margin-inline: -0.2em;
 }
 </style>
