@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useMediaQuery } from '@vueuse/core'
-import { BookmarkPlus, Check, Copy, Search, Shuffle, Trash2, X } from '@lucide/vue'
+import { BookmarkPlus, Check, ChevronDown, Copy, Search, Shuffle, Trash2, X } from '@lucide/vue'
 import { useI18n } from '../../lib/useI18n'
 import { lockOverlay } from '../../lib/overlayLock'
 import { tierDisplayName } from '../../lib/iceberg/tierDisplay'
@@ -56,6 +56,8 @@ const presetName = ref('')
 const presetErr = ref('')
 const presetInputRef = ref<HTMLInputElement | null>(null)
 const copiedMd = ref(false)
+const showTierDist = ref(false)
+const showPresets = ref(false)
 let copiedTimer = 0
 
 const ds = computed(() => ctx.dataset.value)
@@ -63,7 +65,6 @@ const liveCatCounts = computed(() => ctx.filter.value.catCounts)
 const liveTagCounts = computed(() => ctx.filter.value.tagCounts)
 const totalItems = computed(() => ds.value.items.length)
 const matchedTotal = computed(() => (ctx.isFiltered.value ? ctx.filter.value.total : ds.value.items.length))
-const matchPct = computed(() => (totalItems.value > 0 ? Math.round((matchedTotal.value / totalItems.value) * 100) : 0))
 
 const reads = readSet
 const readTotal = computed(() => {
@@ -76,7 +77,6 @@ const readTotal = computed(() => {
   return n
 })
 const unreadTotal = computed(() => Math.max(0, totalItems.value - readTotal.value))
-const readPct = computed(() => (totalItems.value > 0 ? Math.min(100, Math.round((readTotal.value / totalItems.value) * 100)) : 0))
 
 function openRandomUnread() {
   const items = ds.value.items
@@ -196,14 +196,14 @@ function onTagSearchKey(e: KeyboardEvent) {
 }
 
 function catCls(name: string): string {
-  if (hideCatSet.value.has(name)) return 'off'
-  if (catSet.value.has(name)) return 'on'
+  if (hideCatSet.value.has(name)) return 'is-off'
+  if (catSet.value.has(name)) return 'is-on'
   return (liveCatCounts.value[name] ?? 0) === 0 ? 'is-zero' : ''
 }
 
 function tagCls(emoji: string): string {
-  if (hideTagSet.value.has(emoji)) return 'off'
-  if (tagSet.value.has(emoji)) return 'on'
+  if (hideTagSet.value.has(emoji)) return 'is-off'
+  if (tagSet.value.has(emoji)) return 'is-on'
   return (liveTagCounts.value[emoji] ?? 0) === 0 ? 'is-zero' : ''
 }
 
@@ -362,19 +362,19 @@ onBeforeUnmount(() => {
         :aria-modal="isMobileSheet || undefined"
         :aria-label="t('filter')"
       >
-      <!-- 移动端拖拽抓手 -->
+      <!-- 移动端拖拽抓手（与 V4EntryDialog 复用） -->
       <div
         v-if="isMobileSheet"
-        class="v4fp-handle-wrap"
+        class="v4-sheet-handle-wrap"
         @touchstart.passive="onSheetTouchStart"
         @touchmove.passive="onSheetTouchMove"
         @touchend="onSheetTouchEnd"
         @touchcancel="onSheetTouchEnd"
       >
-        <div class="v4fp-handle" />
+        <div class="sheet-handle" />
       </div>
 
-      <!-- 顶部汇总与模式控制 -->
+      <!-- 简洁单行顶栏 -->
       <header
         class="v4fp-head"
         @touchstart.passive="onSheetTouchStart($event, true)"
@@ -382,30 +382,75 @@ onBeforeUnmount(() => {
         @touchend="onSheetTouchEnd"
         @touchcancel="onSheetTouchEnd"
       >
-        <div class="v4fp-summary">
+        <div class="v4fp-title-wrap">
+          <h2 class="v4fp-title">{{ t('filter') }}</h2>
           <span class="v4fp-ratio">
-            <strong class="v4fp-ratio-n">{{ matchedTotal }}</strong>
-            <span class="v4fp-ratio-sep">/ {{ totalItems }}</span>
-          </span>
-          <span class="v4fp-ratio-pct">{{ matchPct }}%</span>
-          <span class="v4fp-ratio-track" aria-hidden="true">
-            <span class="v4fp-ratio-fill" :style="{ transform: `scaleX(${matchPct / 100})` }" />
+            <span class="v4fp-ratio-n">{{ matchedTotal }}</span> / {{ totalItems }}
           </span>
         </div>
 
         <div class="v4fp-head-ctrl">
-          <div class="v4fp-seg" role="group" :aria-label="t('v4fpPickModeAria')">
+          <template v-if="!isMobileSheet">
+            <div class="v4-seg" role="group" :aria-label="t('v4fpPickModeAria')">
+              <button
+                type="button"
+                class="v4-seg-btn is-accent"
+                :class="{ 'is-on': pickMode === 'include' }"
+                :aria-pressed="pickMode === 'include'"
+                @click="setPickMode('include')"
+              >{{ t('v4fpInclude') }}</button>
+              <button
+                type="button"
+                class="v4-seg-btn is-danger"
+                :class="{ 'is-on': pickMode === 'exclude' }"
+                :aria-pressed="pickMode === 'exclude'"
+                @click="setPickMode('exclude')"
+              >{{ t('v4fpExclude') }}</button>
+            </div>
+
             <button
               type="button"
-              class="v4fp-seg-btn"
-              :class="{ on: pickMode === 'include' }"
+              class="v4-ctrl-btn"
+              :class="{ 'is-on': onlyMatched }"
+              :aria-pressed="onlyMatched"
+              @click="setOnlyMatched(!onlyMatched)"
+            >{{ t('v4fpOnlyMatched') }}</button>
+
+            <button
+              v-if="hasActive"
+              type="button"
+              class="v4fp-link-clear"
+              @click="resetFilters()"
+            >{{ t('clearAll') }}</button>
+          </template>
+
+          <button
+            v-else
+            type="button"
+            class="v4-icon-btn"
+            :aria-label="t('close')"
+            @click="emit('close')"
+          >
+            <X :size="20" :stroke-width="2" />
+          </button>
+        </div>
+      </header>
+
+      <div class="v4fp-scroll no-scrollbar">
+        <!-- 移动端单行模式栏 -->
+        <div v-if="isMobileSheet" class="v4fp-toolbar">
+          <div class="v4-seg" role="group" :aria-label="t('v4fpPickModeAria')">
+            <button
+              type="button"
+              class="v4-seg-btn is-accent"
+              :class="{ 'is-on': pickMode === 'include' }"
               :aria-pressed="pickMode === 'include'"
               @click="setPickMode('include')"
             >{{ t('v4fpInclude') }}</button>
             <button
               type="button"
-              class="v4fp-seg-btn is-exc"
-              :class="{ on: pickMode === 'exclude' }"
+              class="v4-seg-btn is-danger"
+              :class="{ 'is-on': pickMode === 'exclude' }"
               :aria-pressed="pickMode === 'exclude'"
               @click="setPickMode('exclude')"
             >{{ t('v4fpExclude') }}</button>
@@ -413,69 +458,17 @@ onBeforeUnmount(() => {
 
           <button
             type="button"
-            class="v4fp-toggle"
-            :class="{ on: onlyMatched }"
+            class="v4-ctrl-btn"
+            :class="{ 'is-on': onlyMatched }"
             :aria-pressed="onlyMatched"
             @click="setOnlyMatched(!onlyMatched)"
           >{{ t('v4fpOnlyMatched') }}</button>
-
-          <button
-            v-if="hasActive"
-            type="button"
-            class="v4fp-link-clear"
-            @click="resetFilters()"
-          >{{ t('clearAll') }}</button>
-
-          <button
-            v-if="isMobileSheet"
-            type="button"
-            class="v4fp-close"
-            :aria-label="t('close')"
-            @click="emit('close')"
-          >
-            <X :size="18" :stroke-width="2" />
-          </button>
         </div>
-      </header>
-
-      <div class="v4fp-scroll no-scrollbar">
-        <!-- 总阅读进度（仅在筛选面板与设置中展示，保持词条墙极简） -->
-        <section v-if="totalItems > 0" class="v4fp-progress" :aria-label="t('v4fpTotalProgress')">
-          <div class="v4fp-progress-info">
-            <span class="v4fp-progress-label">{{ t('v4fpTotalProgress') }}</span>
-            <span class="v4fp-progress-stat">
-              <strong>{{ readTotal }}</strong> / {{ totalItems }}
-              <span class="v4fp-progress-pct">{{ readPct }}%</span>
-            </span>
-            <span class="v4fp-progress-track" aria-hidden="true">
-              <span class="v4fp-progress-fill" :style="{ transform: `scaleX(${readPct / 100})` }" />
-            </span>
-          </div>
-          <div class="v4fp-progress-acts">
-            <button
-              type="button"
-              class="v4fp-toggle"
-              :class="{ on: unreadOnly }"
-              :aria-pressed="unreadOnly"
-              @click="setUnreadOnly(!unreadOnly)"
-            >{{ t('v4fpUnreadOnlyCount').replace('{count}', String(unreadTotal)) }}</button>
-            <button
-              type="button"
-              class="v4fp-progress-rand"
-              :disabled="unreadTotal === 0"
-              :title="t('v4fpRandomUnreadTitle')"
-              @click="openRandomUnread"
-            >
-              <Shuffle :size="12" :stroke-width="2" aria-hidden="true" />
-              <span>{{ t('v4fpRandomUnread') }}</span>
-            </button>
-          </div>
-        </section>
 
         <!-- 分类 -->
         <section class="v4-bar-group">
           <div class="v4-bar-hrow">
-            <h3 class="v4-bar-h">{{ t('categories') }}</h3>
+            <h3 class="v4-sec-title">{{ t('categories') }}</h3>
             <span v-if="pickMode === 'exclude'" class="v4fp-mode-hint">{{ t('v4fpExcludeModeHint') }}</span>
             <span v-else class="v4fp-mode-hint v4fp-mode-hint-desk">{{ t('v4fpRightClickExclude') }}</span>
           </div>
@@ -484,7 +477,7 @@ onBeforeUnmount(() => {
               v-for="[cat, color] in catList"
               :key="cat"
               type="button"
-              class="v4-bar-pill"
+              class="v4-ctrl-btn v4-bar-pill"
               :class="catCls(cat)"
               :title="cat"
               :aria-pressed="cats.includes(cat)"
@@ -508,42 +501,54 @@ onBeforeUnmount(() => {
         <!-- 标签 -->
         <section class="v4-bar-group">
           <div class="v4-bar-hrow">
-            <h3 class="v4-bar-h">{{ t('tags') }}</h3>
-            <div class="v4-tag-search">
-              <Search :size="12" :stroke-width="2" class="shrink-0 opacity-50" aria-hidden="true" />
-              <input
-                v-model="tagQuery"
-                type="text"
-                class="v4-tag-search-input"
-                :placeholder="t('filterTagSearchPlaceholder')"
-                :aria-label="t('filterTagSearchPlaceholder')"
-                autocomplete="off"
-                spellcheck="false"
-                @keydown="onTagSearchKey"
-              />
-              <button
-                v-if="tagQuery"
-                type="button"
-                class="v4-tag-search-clear"
-                :aria-label="t('clearAll')"
-                @click="tagQuery = ''"
-              >×</button>
+            <div class="v4-bar-hrow-left">
+              <h3 class="v4-sec-title">{{ t('tags') }}</h3>
             </div>
-            <button
-              type="button"
-              class="v4-nav-tool v4-tag-mode-btn"
-              :class="{ on: tagMode === 'AND' }"
-              :aria-pressed="tagMode === 'AND'"
-              :title="t('v4fpTagLogicTitle')"
-              @click="setTagFilterMode(tagMode === 'OR' ? 'AND' : 'OR')"
-            >{{ tagMode === 'AND' ? t('v4fpTagLogicAnd') : t('v4fpTagLogicOr') }}</button>
+            <div class="v4-bar-hrow-right">
+              <div class="v4-tag-search">
+                <Search :size="12" :stroke-width="2" class="shrink-0 opacity-50" aria-hidden="true" />
+                <input
+                  v-model="tagQuery"
+                  type="text"
+                  class="v4-tag-search-input"
+                  :placeholder="t('filterTagSearchPlaceholder')"
+                  :aria-label="t('filterTagSearchPlaceholder')"
+                  autocomplete="off"
+                  spellcheck="false"
+                  @keydown="onTagSearchKey"
+                />
+                <button
+                  v-if="tagQuery"
+                  type="button"
+                  class="v4-tag-search-clear"
+                  :aria-label="t('clearAll')"
+                  @click="tagQuery = ''"
+                >×</button>
+              </div>
+              <div class="v4-seg" role="group" :aria-label="t('v4fpTagLogicTitle')">
+                <button
+                  type="button"
+                  class="v4-seg-btn"
+                  :class="{ 'is-on': tagMode === 'OR' }"
+                  :aria-pressed="tagMode === 'OR'"
+                  @click="setTagFilterMode('OR')"
+                >OR</button>
+                <button
+                  type="button"
+                  class="v4-seg-btn"
+                  :class="{ 'is-on': tagMode === 'AND' }"
+                  :aria-pressed="tagMode === 'AND'"
+                  @click="setTagFilterMode('AND')"
+                >AND</button>
+              </div>
+            </div>
           </div>
           <div class="v4-bar-grid">
             <button
               v-for="[emoji, name] in tagList"
               :key="emoji"
               type="button"
-              class="v4-bar-pill"
+              class="v4-ctrl-btn v4-bar-pill"
               :class="[tagCls(emoji), { 'is-match': matchedTagSet.has(emoji) }]"
               :title="name"
               :aria-pressed="tags.includes(emoji)"
@@ -556,61 +561,103 @@ onBeforeUnmount(() => {
           </div>
         </section>
 
-        <!-- 特殊筛选（新增未读） -->
+        <!-- 特殊筛选（合并阅读进度提示与随机未读，去除重复控件） -->
         <section class="v4-bar-group">
-          <h3 class="v4-bar-h">{{ t('special') }}</h3>
+          <div class="v4-bar-hrow">
+            <h3 class="v4-sec-title">{{ t('special') }}</h3>
+            <div v-if="totalItems > 0" class="v4fp-inline-meta">
+              <span class="v4fp-read-stat">{{ readTotal }}/{{ totalItems }}</span>
+              <button
+                type="button"
+                class="v4fp-inline-act"
+                :disabled="unreadTotal === 0"
+                :title="t('v4fpRandomUnreadTitle')"
+                @click="openRandomUnread"
+              >
+                <Shuffle :size="11" :stroke-width="2" aria-hidden="true" />
+                <span>{{ t('v4fpRandomUnread') }}</span>
+              </button>
+            </div>
+          </div>
           <div class="v4-bar-grid">
             <button
               v-for="p in specialPills"
               :key="p.key"
               type="button"
-              class="v4-bar-pill"
-              :class="{ on: special === p.key }"
+              class="v4-ctrl-btn v4-bar-pill"
+              :class="{ 'is-on': special === p.key }"
               @click="setSpecialFilter(special === p.key ? 'all' : p.key)"
             >{{ t(p.labelKey) }}</button>
             <button
               type="button"
-              class="v4-bar-pill"
-              :class="{ on: favOnly }"
+              class="v4-ctrl-btn v4-bar-pill"
+              :class="{ 'is-on': favOnly }"
               @click="setFavFilter(!favOnly)"
             >{{ favOnly ? '★ ' + t('unfavorite') : '☆ ' + t('favorite') }}</button>
             <button
               type="button"
-              class="v4-bar-pill"
-              :class="{ on: unreadOnly }"
+              class="v4-ctrl-btn v4-bar-pill"
+              :class="{ 'is-on': unreadOnly }"
               @click="setUnreadOnly(!unreadOnly)"
             >{{ t('v4fpUnreadOnly') }}</button>
           </div>
         </section>
 
-        <!-- 移动端补充搜索模式切换 -->
+        <!-- 移动端搜索模式（与 V4Settings 同款分段控件） -->
         <section class="v4-bar-group v4-bar-group-sm">
-          <h3 class="v4-bar-h">{{ t('search') }}</h3>
-          <div class="v4-bar-grid">
-            <button
-              type="button"
-              class="v4-bar-pill"
-              :class="{ on: sMode === 'full' }"
-              :aria-pressed="sMode === 'full'"
-              @click="setSearchMode(sMode === 'full' ? 'title' : 'full')"
-            >{{ sMode === 'full' ? t('searchFullText') : t('searchTitleOnly') }}</button>
-            <button
-              type="button"
-              class="v4-bar-pill"
-              :class="{ on: fMode === 'fuzzy' }"
-              :aria-pressed="fMode === 'fuzzy'"
-              @click="setSearchFuzzyMode(fMode === 'fuzzy' ? 'exact' : 'fuzzy')"
-            >{{ fMode === 'fuzzy' ? t('searchFuzzy') : t('searchExact') }}</button>
+          <h3 class="v4-sec-title">{{ t('search') }}</h3>
+          <div class="v4fp-search-pair">
+            <div class="v4-seg">
+              <button
+                type="button"
+                class="v4-seg-btn"
+                :class="{ 'is-on': sMode === 'full' }"
+                :aria-pressed="sMode === 'full'"
+                @click="setSearchMode('full')"
+              >{{ t('searchFullText') }}</button>
+              <button
+                type="button"
+                class="v4-seg-btn"
+                :class="{ 'is-on': sMode === 'title' }"
+                :aria-pressed="sMode === 'title'"
+                @click="setSearchMode('title')"
+              >{{ t('searchTitleOnly') }}</button>
+            </div>
+            <div class="v4-seg">
+              <button
+                type="button"
+                class="v4-seg-btn"
+                :class="{ 'is-on': fMode === 'fuzzy' }"
+                :aria-pressed="fMode === 'fuzzy'"
+                @click="setSearchFuzzyMode('fuzzy')"
+              >{{ t('searchFuzzy') }}</button>
+              <button
+                type="button"
+                class="v4-seg-btn"
+                :class="{ 'is-on': fMode === 'exact' }"
+                :aria-pressed="fMode === 'exact'"
+                @click="setSearchFuzzyMode('exact')"
+              >{{ t('searchExact') }}</button>
+            </div>
           </div>
         </section>
 
-        <!-- 层级实时命中分布直方图 -->
-        <section v-if="tierBars.length" class="v4-bar-group">
-          <div class="v4-bar-hrow">
-            <h3 class="v4-bar-h">{{ t('v4fpTierDist') }}</h3>
-            <span class="v4fp-mode-hint">{{ t('v4fpClickToJump') }}</span>
-          </div>
-          <div class="v4fp-hist">
+        <!-- 可折叠：层级命中分布直方图 -->
+        <section v-if="tierBars.length" class="v4fp-acc">
+          <button
+            type="button"
+            class="v4fp-acc-trigger"
+            :class="{ 'is-open': showTierDist }"
+            :aria-expanded="showTierDist"
+            @click="showTierDist = !showTierDist"
+          >
+            <span class="v4-sec-title">{{ t('v4fpTierDist') }}</span>
+            <span class="v4fp-acc-meta">
+              <span>{{ t('v4fpClickToJump') }}</span>
+              <ChevronDown :size="14" :stroke-width="2" class="v4fp-acc-chev" aria-hidden="true" />
+            </span>
+          </button>
+          <div v-if="showTierDist" class="v4fp-hist">
             <button
               v-for="row in tierBars"
               :key="row.tier"
@@ -621,86 +668,99 @@ onBeforeUnmount(() => {
               @click="onJumpTierFromHistogram(row.tier)"
             >
               <span class="v4fp-hist-name">{{ row.label }}</span>
-              <span class="v4fp-hist-track" aria-hidden="true">
-                <span class="v4fp-hist-fill" :style="{ transform: `scaleX(${row.pct / 100})` }" />
+              <span class="v4-progress-track" aria-hidden="true">
+                <span class="v4-progress-fill" :style="{ transform: `scaleX(${row.pct / 100})` }" />
               </span>
               <span class="v4fp-hist-n">{{ row.count }}</span>
             </button>
           </div>
         </section>
 
-        <!-- 筛选方案与导出 -->
-        <section class="v4-bar-group v4fp-presets-sec">
-          <div class="v4-bar-hrow">
-            <h3 class="v4-bar-h">{{ t('v4fpQuickPresets') }}</h3>
-          </div>
-          <div class="v4fp-preset-row">
-            <button
-              v-for="bp in BUILTIN_FILTER_PRESETS"
-              :key="bp.id"
-              type="button"
-              class="v4fp-preset-btn"
-              @click="onUsePreset(bp)"
-            >{{ bp.labelKey ? t(bp.labelKey) : bp.name }}</button>
-            <div v-for="cp in presets" :key="cp.id" class="v4fp-preset-custom">
-              <button
-                type="button"
-                class="v4fp-preset-btn is-custom"
-                @click="onUsePreset(cp)"
-              >{{ cp.name }}</button>
-              <button
-                type="button"
-                class="v4fp-preset-del"
-                :title="t('v4PresetDeleteAria').replace('{name}', cp.name)"
-                :aria-label="t('v4PresetDeleteAria').replace('{name}', cp.name)"
-                @click="deleteFilterPreset(cp.id)"
-              >
-                <Trash2 :size="11" :stroke-width="2" aria-hidden="true" />
-              </button>
-            </div>
-          </div>
+        <!-- 可折叠：快捷方案与导出 -->
+        <section class="v4fp-acc">
+          <button
+            type="button"
+            class="v4fp-acc-trigger"
+            :class="{ 'is-open': showPresets }"
+            :aria-expanded="showPresets"
+            @click="showPresets = !showPresets"
+          >
+            <span class="v4-sec-title">{{ t('v4fpQuickPresets') }}</span>
+            <span class="v4fp-acc-meta">
+              <span v-if="presets.length">{{ presets.length }}</span>
+              <ChevronDown :size="14" :stroke-width="2" class="v4fp-acc-chev" aria-hidden="true" />
+            </span>
+          </button>
 
-          <div class="v4fp-actions-row">
-            <template v-if="savingPreset">
-              <form class="v4fp-save-form" @submit.prevent="confirmSavePreset">
-                <input
-                  ref="presetInputRef"
-                  v-model="presetName"
-                  type="text"
-                  maxlength="20"
-                  class="v4fp-save-input"
-                  :placeholder="t('v4PresetNamePlaceholder')"
-                  :aria-label="t('v4PresetNameAria')"
-                  @keydown.esc.stop="cancelSavePreset"
-                />
-                <button type="submit" class="v4fp-act-btn is-accent">{{ t('save') }}</button>
-                <button type="button" class="v4fp-act-btn" @click="cancelSavePreset">{{ t('cancel') }}</button>
-              </form>
-              <span v-if="presetErr" class="v4fp-save-err">{{ presetErr }}</span>
-            </template>
-            <template v-else>
+          <template v-if="showPresets">
+            <div class="v4fp-preset-row">
               <button
+                v-for="bp in BUILTIN_FILTER_PRESETS"
+                :key="bp.id"
                 type="button"
-                class="v4fp-act-btn"
-                :disabled="!hasActive"
-                :title="hasActive ? t('v4PresetSaveTitle') : t('v4PresetNeedFilterTitle')"
-                @click="startSavePreset"
-              >
-                <BookmarkPlus :size="13" :stroke-width="2" aria-hidden="true" />
-                <span>{{ t('v4PresetSaveCurrent') }}</span>
-              </button>
-              <button
-                type="button"
-                class="v4fp-act-btn"
-                :disabled="matchedTotal === 0"
-                @click="exportMarkdown"
-              >
-                <Check v-if="copiedMd" :size="13" :stroke-width="2.2" aria-hidden="true" />
-                <Copy v-else :size="13" :stroke-width="2" aria-hidden="true" />
-                <span>{{ copiedMd ? t('copied') : t('v4PresetExportList') }}</span>
-              </button>
-            </template>
-          </div>
+                class="v4-ctrl-btn"
+                @click="onUsePreset(bp)"
+              >{{ bp.labelKey ? t(bp.labelKey) : bp.name }}</button>
+              <div v-for="cp in presets" :key="cp.id" class="v4fp-preset-custom">
+                <button
+                  type="button"
+                  class="v4-ctrl-btn"
+                  @click="onUsePreset(cp)"
+                >{{ cp.name }}</button>
+                <button
+                  type="button"
+                  class="v4fp-preset-del"
+                  :title="t('v4PresetDeleteAria').replace('{name}', cp.name)"
+                  :aria-label="t('v4PresetDeleteAria').replace('{name}', cp.name)"
+                  @click="deleteFilterPreset(cp.id)"
+                >
+                  <Trash2 :size="11" :stroke-width="2" aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+
+            <div class="v4fp-actions-row">
+              <template v-if="savingPreset">
+                <form class="v4fp-save-form" @submit.prevent="confirmSavePreset">
+                  <input
+                    ref="presetInputRef"
+                    v-model="presetName"
+                    type="text"
+                    maxlength="20"
+                    class="v4fp-save-input"
+                    :placeholder="t('v4PresetNamePlaceholder')"
+                    :aria-label="t('v4PresetNameAria')"
+                    @keydown.esc.stop="cancelSavePreset"
+                  />
+                  <button type="submit" class="v4-ctrl-btn is-primary">{{ t('save') }}</button>
+                  <button type="button" class="v4-ctrl-btn" @click="cancelSavePreset">{{ t('cancel') }}</button>
+                </form>
+                <span v-if="presetErr" class="v4fp-save-err">{{ presetErr }}</span>
+              </template>
+              <template v-else>
+                <button
+                  type="button"
+                  class="v4-ctrl-btn"
+                  :disabled="!hasActive"
+                  :title="hasActive ? t('v4PresetSaveTitle') : t('v4PresetNeedFilterTitle')"
+                  @click="startSavePreset"
+                >
+                  <BookmarkPlus :size="13" :stroke-width="2" aria-hidden="true" />
+                  <span>{{ t('v4PresetSaveCurrent') }}</span>
+                </button>
+                <button
+                  type="button"
+                  class="v4-ctrl-btn"
+                  :disabled="matchedTotal === 0"
+                  @click="exportMarkdown"
+                >
+                  <Check v-if="copiedMd" :size="13" :stroke-width="2.2" aria-hidden="true" />
+                  <Copy v-else :size="13" :stroke-width="2" aria-hidden="true" />
+                  <span>{{ copiedMd ? t('copied') : t('v4PresetExportList') }}</span>
+                </button>
+              </template>
+            </div>
+          </template>
         </section>
       </div>
 
@@ -708,13 +768,13 @@ onBeforeUnmount(() => {
       <footer v-if="isMobileSheet" class="v4fp-sheet-foot">
         <button
           type="button"
-          class="v4fp-sheet-clear"
+          class="v4-ctrl-btn v4fp-sheet-clear"
           :disabled="!hasActive"
           @click="resetFilters()"
         >{{ t('clearAll') }}</button>
         <button
           type="button"
-          class="v4fp-sheet-apply"
+          class="v4-ctrl-btn is-primary v4fp-sheet-apply"
           @click="emit('close')"
         >{{ t('v4fpViewResults').replace('{count}', String(matchedTotal)) }}</button>
       </footer>

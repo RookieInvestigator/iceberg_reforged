@@ -420,10 +420,21 @@ function berg3dHtml(): string {
   </div>`
 }
 
+function v4Html(): string {
+  const total = Object.values(data.tiers).reduce((n, t) => n + (t?.length || 0), 0)
+  return `<style>${SHELL_CSS}</style><div class="wrap">
+    <h1>${SITE}</h1>
+    <p class="intro">${esc(data.introText || '')}</p>
+    <p class="meta">${total} 词条 · ${data.tierOrder.length} 层级 · ${CATEGORY_NAMES.length} 分类</p>
+    ${nav()}
+    ${categoryNavHtml()}
+  </div>`
+}
+
 export async function prerender({ url }: { url: string }) {
   // /dive 已并入 /3d（潜航模式移除），不参与预渲染与 sitemap
   const categoryRoutes = CATEGORY_NAMES.map((name) => `/category/${categorySlug(name)}`)
-  const baseLinks = new Set(['/home', '/handbook', '/on-this-day', '/ancient-book', '/stars', '/3d', ...categoryRoutes])
+  const baseLinks = new Set(['/home', '/handbook', '/on-this-day', '/ancient-book', '/stars', '/3d', '/v4', ...categoryRoutes])
 
   if (url === '/') {
     return {
@@ -644,6 +655,13 @@ export async function prerender({ url }: { url: string }) {
           },
         },
       }),
+    }
+  }
+  if (url === '/v4') {
+    return {
+      html: v4Html(),
+      links: baseLinks,
+      head: headFor('/v4', `实验版 · ${SITE}`, SITE_DESC, { noindex: true }),
     }
   }
   return notFoundShell(url, baseLinks)

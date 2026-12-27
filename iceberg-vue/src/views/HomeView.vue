@@ -18,7 +18,6 @@ import IcebergParticles from '../components/home/IcebergParticles.vue'
 import AboutModal from '../components/modals/AboutModal.vue'
 import CopyrightModal from '../components/modals/CopyrightModal.vue'
 import LinksModal from '../components/modals/LinksModal.vue'
-import PWAInstallButton from '../components/ui/PWAInstallButton.vue'
 import { prefersReducedMotion } from '../lib/motion'
 
 const UserModal = defineAsyncComponent(() => import('../components/modals/UserModal.vue'))
@@ -154,7 +153,6 @@ onUnmounted(() => {
           @click="setLang(l.code)">{{ l.label }}</button>
       </div>
 
-      <PWAInstallButton class="ds-user" />
     </div>
 
     <!-- Hero：全屏粒子冰山（包围盒=整个屏幕，放大出屏，屏幕边缘切割）+ 内容层 -->

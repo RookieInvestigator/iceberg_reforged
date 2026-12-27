@@ -152,6 +152,9 @@ function onOverlayClick() {
   user-select: none;
   pointer-events: auto;
 }
+.v4rev.is-fade {
+  pointer-events: none;
+}
 
 .v4rev-enter-active {
   transition: opacity 200ms cubic-bezier(0.16, 1, 0.3, 1);

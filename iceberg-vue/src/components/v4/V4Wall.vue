@@ -44,6 +44,7 @@ const emit = defineEmits<{
   hover: [id: string, box: V4ItemBox]
   hoverLeave: []
   open: [id: string]
+  locateClear: []
 }>()
 
 const _ctx = inject(V4_CTX_KEY)
@@ -428,6 +429,7 @@ function onStagePointerLeave() {
 
 function onStagePointerDown(e: PointerEvent) {
   lastPointerTouch = e.pointerType === 'touch'
+  emit('locateClear')
   const layout = layoutRef.value
   if (!layout) return
   updateStageDocCoords()
@@ -449,11 +451,9 @@ function onStageClick(e: MouseEvent) {
   const hit = hitTestV4(layout, lx, ly)
   if (hit >= 0) {
     const b = layout.boxes[hit]
+    focusBoxIdx.value = -1
     if (lastPointerTouch) {
-      focusBoxIdx.value = -1
       setHoverVisual(-1)
-    } else {
-      focusBoxIdx.value = hit
     }
     emit('open', b.item.id)
   }
@@ -637,7 +637,11 @@ function pickVisibleIds(count: number, excludeId?: string): string[] {
 
 function highlightItem(id: string | null) {
   if (!id) {
+    focusBoxIdx.value = -1
     setHoverVisual(-1)
+    if (typeof document !== 'undefined' && document.activeElement === proxyBtnRef.value) {
+      proxyBtnRef.value?.blur()
+    }
     return
   }
   const layout = layoutRef.value

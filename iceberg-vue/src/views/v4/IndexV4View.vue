@@ -7,6 +7,7 @@ import { useRoute, useRouter } from 'vue-router'
 
 import { formatUnixDate } from '../../lib/data'
 import { prefersReducedMotion } from '../../lib/motion'
+import { overlayActive } from '../../lib/overlayLock'
 import { toPlainText } from '../../lib/richText'
 import { applySeoMeta, resolveRouteSeo, SITE_NAME } from '../../lib/seo'
 import { useI18n } from '../../lib/useI18n'
@@ -230,10 +231,13 @@ const activeMatchIdx = ref(-1)
 let toastTimer = 0
 let deepLinkTimer = 0
 let randomTipTimer = 0
+let revealFadeTimer = 0
 let locateHighlightTimer = 0
 let randomSeq = 0
 let cancelPendingScroll: (() => void) | null = null
+let cancelPendingLocate: (() => void) | null = null
 let unmounted = false
+let isDeactivated = false
 const wallVignetteOn = showWallVignette
 const wallBlurOn = showWallBlur
 const scrollDepth = ref(0)
@@ -428,7 +432,8 @@ function switchToV3() {
 }
 
 function syncUrl(clearItem = true) {
-  if (typeof window === 'undefined') return
+  if (typeof window === 'undefined' || unmounted || isDeactivated) return
+  if (!/^\/v4\/?$/.test(route.path)) return
   const url = new URL(window.location.href)
   if (clearItem) {
     url.searchParams.delete('entry')
@@ -442,7 +447,7 @@ function syncUrl(clearItem = true) {
   const hash = ids.length ? `#${ids[ids.length - 1]}` : ''
   const next = url.pathname + url.search + hash
   if (window.location.pathname + window.location.search + window.location.hash !== next) {
-    window.history.replaceState(null, '', next)
+    window.history.replaceState(window.history.state, '', next)
   }
 }
 
@@ -457,8 +462,9 @@ let seoRaf = 0
 async function openEntryDialog(id: string, fromId?: string | null) {
   randomSeq++
   cancelPendingScroll?.()
+  cancelPendingLocate?.()
   window.clearTimeout(randomTipTimer)
-  wallRef.value?.highlightItem(null)
+  clearLocateHighlight()
   const seq = ++dialogOpenSeq
   if (!loaded.value) {
     if (!(await whenReady()) || seq !== dialogOpenSeq || unmounted) return
@@ -591,6 +597,10 @@ function hideHover() {
 }
 
 function onWallHover(id: string, box: V4ItemBox) {
+  if (locateHighlightTimer) {
+    window.clearTimeout(locateHighlightTimer)
+    locateHighlightTimer = 0
+  }
   // 悬停即提前预取该层级分片，点击时零等待
   if (box?.item) prefetchTier(box.item.tierIndex)
   if (window.innerWidth < 1024 || !tooltipOn.value || scrollBusy) return
@@ -732,9 +742,11 @@ function abortReveal() {
   randomSeq++
   cancelPendingScroll?.()
   window.clearTimeout(randomTipTimer)
+  window.clearTimeout(revealFadeTimer)
+  revealFadeTimer = 0
   pendingRevealId = ''
   revealState.value = { ...EMPTY_REVEAL }
-  wallRef.value?.highlightItem(null)
+  clearLocateHighlight()
 }
 
 function confirmReveal() {
@@ -743,9 +755,11 @@ function confirmReveal() {
   randomSeq++
   cancelPendingScroll?.()
   window.clearTimeout(randomTipTimer)
+  window.clearTimeout(revealFadeTimer)
+  revealFadeTimer = 0
   pendingRevealId = ''
   revealState.value = { ...EMPTY_REVEAL }
-  wallRef.value?.highlightItem(null)
+  clearLocateHighlight()
   void openEntryDialog(id)
 }
 
@@ -766,10 +780,13 @@ async function doRandom(overrideMode?: 'quick' | 'show') {
 
   const seq = ++randomSeq
   cancelPendingScroll?.()
+  cancelPendingLocate?.()
   window.clearTimeout(randomTipTimer)
+  window.clearTimeout(revealFadeTimer)
+  revealFadeTimer = 0
   pendingRevealId = ''
   revealState.value = { ...EMPTY_REVEAL }
-  wallRef.value?.highlightItem(null)
+  clearLocateHighlight()
   hideHover()
 
   const resolved = resolveV4Id(rawDataset.value, target)
@@ -869,13 +886,18 @@ async function doRandom(overrideMode?: 'quick' | 'show') {
     return
   }
 
-  // 阶段 3：柔光溶出并自然打开详情弹窗
+  // 阶段 3：柔光溶出并自然打开详情弹窗（独立计时卸载遮罩，不依赖未递增的 randomSeq）
   pendingRevealId = ''
   revealState.value = { ...revealState.value, phase: 'fade' }
   wallRef.value?.highlightItem(null)
   void openEntryDialog(resolved)
-  await waitRandomBeat(240, seq)
-  if (seq === randomSeq) revealState.value = { ...EMPTY_REVEAL }
+  window.clearTimeout(revealFadeTimer)
+  revealFadeTimer = window.setTimeout(() => {
+    revealFadeTimer = 0
+    if (!unmounted && revealState.value.phase === 'fade') {
+      revealState.value = { ...EMPTY_REVEAL }
+    }
+  }, 240)
 }
 
 function jumpTier(name: string) {
@@ -889,6 +911,12 @@ function jumpTier(name: string) {
   })
 }
 
+function clearLocateHighlight() {
+  window.clearTimeout(locateHighlightTimer)
+  locateHighlightTimer = 0
+  wallRef.value?.highlightItem(null)
+}
+
 function focusWallItem(id: string) {
   const resolved = resolveV4Id(rawDataset.value, id)
   wallRef.value?.flush()
@@ -899,22 +927,56 @@ function focusWallItem(id: string) {
     top: targetY,
     behavior: prefersReducedMotion() ? 'auto' : 'smooth',
   })
-  window.clearTimeout(locateHighlightTimer)
+  clearLocateHighlight()
   wallRef.value?.highlightItem(resolved)
   wallRef.value?.pingItem(resolved, 'locate')
   locateHighlightTimer = window.setTimeout(() => {
+    locateHighlightTimer = 0
     if (!unmounted) wallRef.value?.highlightItem(null)
-  }, 1800)
+  }, 1200)
 }
 
 function locateEntry(id: string) {
   if (!id) return
+  cancelPendingLocate?.()
+  clearLocateHighlight()
+  const resolved = resolveV4Id(rawDataset.value, id)
   if (activeView.value) closeEntry()
-  nextTick(() => {
+
+  const runLocate = () => {
+    if (unmounted || isDeactivated) return
     requestAnimationFrame(() => {
-      if (!unmounted) focusWallItem(id)
+      if (!unmounted && !isDeactivated) focusWallItem(resolved)
     })
+  }
+
+  if (!overlayActive.get()) {
+    nextTick(runLocate)
+    return
+  }
+
+  let settled = false
+  let safetyTimer = 0
+  let unlisten: (() => void) | null = null
+  const cleanup = () => {
+    if (settled) return
+    settled = true
+    window.clearTimeout(safetyTimer)
+    unlisten?.()
+    unlisten = null
+    if (cancelPendingLocate === cleanup) cancelPendingLocate = null
+  }
+  cancelPendingLocate = cleanup
+  unlisten = overlayActive.listen((active) => {
+    if (!active) {
+      cleanup()
+      runLocate()
+    }
   })
+  safetyTimer = window.setTimeout(() => {
+    cleanup()
+    runLocate()
+  }, 320)
 }
 
 function stepMatch(dir: 1 | -1) {
@@ -1007,8 +1069,9 @@ function onGlobalKey(e: KeyboardEvent) {
     if (revealState.value.phase !== 'idle') { abortReveal(); return }
     randomSeq++
     cancelPendingScroll?.()
+    cancelPendingLocate?.()
     window.clearTimeout(randomTipTimer)
-    wallRef.value?.highlightItem(null)
+    clearLocateHighlight()
     if (cmdBarRef.value?.closeDropdowns()) return
     if (typing && document.activeElement instanceof HTMLElement) {
       document.activeElement.blur()
@@ -1229,13 +1292,20 @@ onMounted(async () => {
 })
 
 onActivated(() => {
+  isDeactivated = false
   bindGlobalListeners()
   wallRef.value?.setPaused(false)
 })
 
 onDeactivated(() => {
+  isDeactivated = true
+  // 离开词条墙（如从详情里的标签/类别跳转 Handbook）时关闭详情弹窗，
+  // 否则 KeepAlive 保留的 V4EntryDialog 会一直持有 overlay 滚动锁，导致目标页无法滚动
+  if (activeView.value) closeEntry()
   unbindGlobalListeners()
   hideHover()
+  abortReveal()
+  cancelPendingLocate?.()
   wallRef.value?.setPaused(true)
   if (introPhase.value !== 'hidden') {
     writeIntroSeen()
@@ -1249,6 +1319,7 @@ onBeforeUnmount(() => {
   unmounted = true
   randomSeq++
   cancelPendingScroll?.()
+  cancelPendingLocate?.()
   resetFooterGateTimers()
   while (unbindUrlAtoms.length) unbindUrlAtoms.pop()?.()
   window.clearTimeout(toastTimer)
@@ -1256,6 +1327,7 @@ onBeforeUnmount(() => {
   window.clearTimeout(scrollBusyTimer)
   window.clearTimeout(deepLinkTimer)
   window.clearTimeout(randomTipTimer)
+  window.clearTimeout(revealFadeTimer)
   window.clearTimeout(locateHighlightTimer)
   window.clearTimeout(deferredOpenTimer)
   window.clearTimeout(readySafetyTimer)
@@ -1287,6 +1359,7 @@ onBeforeUnmount(() => {
           @hover="onWallHover"
           @hover-leave="onWallHoverLeave"
           @open="(id) => openEntry(id)"
+          @locate-clear="clearLocateHighlight"
         />
 
         <div v-if="!loading && !loadError && fltFilterMode !== 'dim' && isFiltered && filterResult.total === 0" class="v4-empty">

@@ -53,7 +53,7 @@ export default defineConfig({
     vitePrerenderPlugin({
       renderTarget: '#app',
       prerenderScript: path.resolve(__dirname, 'src/prerender.ts'),
-      additionalPrerenderRoutes: ['/home', '/handbook', '/on-this-day', '/ancient-book', '/stars', '/3d'],
+      additionalPrerenderRoutes: ['/home', '/handbook', '/on-this-day', '/ancient-book', '/stars', '/3d', '/v4'],
     }),
     // 必须在预渲染写盘之后、VitePWA 生成 precache 清单之前执行
     createUnshieldPlugin(__dirname),

@@ -636,7 +636,7 @@ defineExpose({ togglePanel, focusSearch, closeDropdowns, panelOpen })
         <button
           type="button"
           class="v4-nav-tool v4-nav-filterbtn"
-          :class="{ on: panelOpen, 'has-active': hasActive }"
+          :class="{ on: panelOpen, 'has-active': hasActive, 'has-badge': activeFilterCount > 0 }"
           :aria-expanded="panelOpen"
           :aria-label="t('filter')"
           @click="togglePanel('bar')"
@@ -649,9 +649,8 @@ defineExpose({ togglePanel, focusSearch, closeDropdowns, panelOpen })
 
       <span v-show="showProg" ref="progressEl" class="v4-nav-progress" aria-hidden="true" />
 
-      <transition name="v4-expand">
-        <V4FilterPanel v-if="panelOpen" @close="panelOpen = false" />
-      </transition>
+      <!-- 筛选面板根节点是 Teleport，不能包在 Transition 里；入场动画由面板自身 CSS 提供 -->
+      <V4FilterPanel v-if="panelOpen" @close="panelOpen = false" />
     </nav>
 
     <transition name="v4-expand">
@@ -717,11 +716,12 @@ defineExpose({ togglePanel, focusSearch, closeDropdowns, panelOpen })
   position: relative;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 0.35rem;
 }
 .v4-nav-filterbtn::before {
   content: '';
   position: absolute;
-  inset: -6px -4px;
+  inset: -4px;
 }
 </style>

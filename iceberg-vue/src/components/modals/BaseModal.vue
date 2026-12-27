@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { nextTick, onMounted, onUnmounted, ref, watch, useId } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch, useId } from 'vue'
+import { useMediaQuery } from '@vueuse/core'
 import { X } from '@lucide/vue'
 import { lockOverlay } from '../../lib/overlayLock'
 import { useI18n } from '../../lib/useI18n'
@@ -12,6 +13,8 @@ const props = defineProps<{
   titleClick?: () => void
   /** light：阅读层浅色表面（S13 实验项）；不传或 dark 时与现在逐字一致 */
   surface?: 'dark' | 'light'
+  /** 移动端（<1024px）自动切换为底部抽屉 */
+  mobileSheet?: boolean
   /**
    * 内容标识（词条 id）。关闭过渡还没走完时又打开了别的条目，父组件的 v-if
    * 一直为真、实例被复用 —— 旧定时器会把刚打开的新内容一起关掉。
@@ -23,6 +26,8 @@ const props = defineProps<{
 const emit = defineEmits(['close']);
 
 const { t } = useI18n();
+const isMobileViewport = useMediaQuery('(max-width: 1023px)')
+const isSheet = computed(() => Boolean(props.mobileSheet && isMobileViewport.value))
 
 // 关闭分两步：先把内容淡出，再通知父组件卸载。
 // 直接 emit('close') 的话，父组件的 `v-if` 会立刻销毁本组件，包在外层的 Transition
@@ -129,8 +134,65 @@ onMounted(() => {
     else panel.focus()
   })
 })
+let dragStartY = 0
+let dragPanY = 0
+let dragActive = false
+let dragRaf = 0
+
+function onSheetTouchStart(e: TouchEvent, fromHead = false) {
+  if (!isSheet.value || e.touches.length !== 1) return
+  if (fromHead) {
+    const target = e.target as HTMLElement | null
+    if (target?.closest('button, a, input, [role="button"]')) return
+  }
+  dragActive = true
+  dragStartY = e.touches[0].clientY
+  dragPanY = 0
+}
+function onSheetTouchMove(e: TouchEvent) {
+  if (!dragActive || !isSheet.value || e.touches.length !== 1) return
+  dragPanY = Math.max(0, e.touches[0].clientY - dragStartY)
+  if (dragPanY > 6 && !dragRaf && panelRef.value) {
+    dragRaf = requestAnimationFrame(() => {
+      dragRaf = 0
+      if (dragActive && panelRef.value) {
+        panelRef.value.style.transition = 'none'
+        panelRef.value.style.transform = `translate3d(0, ${dragPanY}px, 0)`
+      }
+    })
+  }
+}
+function onSheetTouchEnd() {
+  if (!dragActive) return
+  dragActive = false
+  if (dragRaf) {
+    cancelAnimationFrame(dragRaf)
+    dragRaf = 0
+  }
+  if (panelRef.value) {
+    panelRef.value.style.transition = ''
+    panelRef.value.style.transform = ''
+  }
+  const pan = dragPanY
+  dragPanY = 0
+  if (pan > 72) requestClose()
+}
+function onSheetTouchCancel() {
+  dragActive = false
+  dragPanY = 0
+  if (dragRaf) {
+    cancelAnimationFrame(dragRaf)
+    dragRaf = 0
+  }
+  if (panelRef.value) {
+    panelRef.value.style.transition = ''
+    panelRef.value.style.transform = ''
+  }
+}
+
 onUnmounted(() => {
   window.clearTimeout(closeTimer)
+  if (dragRaf) cancelAnimationFrame(dragRaf)
   unlockOverlay?.()
   document.removeEventListener('keydown', onKey);
   try {
@@ -147,10 +209,41 @@ onUnmounted(() => {
         原先 v-if 在父组件（弹窗内容随 modalItem 整体销毁），一 emit('close')
         整个组件就被销毁，Transition 根本来不及播 leave —— 打开有淡入、关闭硬消失。 -->
     <Transition name="fade-up" appear @after-leave="finishClose">
-      <div v-if="shown" class="modal-overlay" @pointerdown.capture="onOverlayPointerDown" @click.self="onOverlayClick" @touchmove.self.prevent>
-        <div ref="panelRef" :class="['modal-panel no-scrollbar', `modal-${size}`, { 'surface-light': surface === 'light' }]" role="dialog" aria-modal="true" :aria-labelledby="titleId" tabindex="-1" @click.stop>
-          
-          <div class="modal-header">
+      <div
+        v-if="shown"
+        class="modal-overlay"
+        :class="{ 'is-sheet-mobile': isSheet }"
+        @pointerdown.capture="onOverlayPointerDown"
+        @click.self="onOverlayClick"
+        @touchmove.self.prevent
+      >
+        <div
+          ref="panelRef"
+          :class="['modal-panel no-scrollbar', `modal-${size}`, { 'surface-light': surface === 'light', 'is-sheet-mobile': isSheet }]"
+          role="dialog"
+          aria-modal="true"
+          :aria-labelledby="titleId"
+          tabindex="-1"
+          @click.stop
+        >
+          <div
+            v-if="isSheet"
+            class="v4-sheet-handle-wrap is-modal"
+            @touchstart.passive="onSheetTouchStart"
+            @touchmove.passive="onSheetTouchMove"
+            @touchend="onSheetTouchEnd"
+            @touchcancel="onSheetTouchCancel"
+          >
+            <div class="sheet-handle" />
+          </div>
+
+          <div
+            class="modal-header"
+            @touchstart.passive="onSheetTouchStart($event, true)"
+            @touchmove.passive="onSheetTouchMove"
+            @touchend="onSheetTouchEnd"
+            @touchcancel="onSheetTouchCancel"
+          >
             <!-- 增加 truncate 防止标题过长挤压右侧按钮 -->
             <h2 :id="titleId" class="pr-3" :class="[titleClass, titleClick ? 'cursor-pointer hover:opacity-70' : '']" @click="titleClick"><MirrorText :text="title" /></h2>
             
@@ -188,4 +281,37 @@ onUnmounted(() => {
 .fade-up-enter-from { opacity: 0; transform: translateY(8px) scale(0.985); }
 .fade-up-leave-to { opacity: 0; transform: translateY(6px) scale(0.99); }
 .fade-up-enter-to, .fade-up-leave-from { opacity: 1; transform: none; }
+
+.v4-sheet-handle-wrap.is-modal {
+  display: flex;
+  flex-shrink: 0;
+  justify-content: center;
+  padding: 0.55rem 0 0.2rem;
+  touch-action: none;
+}
+
+@media (max-width: 1023px) {
+  .modal-overlay.is-sheet-mobile.fade-up-enter-active {
+    transition: opacity 220ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .modal-overlay.is-sheet-mobile.fade-up-leave-active {
+    transition: opacity 180ms ease-in;
+    pointer-events: none;
+  }
+  .modal-overlay.is-sheet-mobile.fade-up-enter-from,
+  .modal-overlay.is-sheet-mobile.fade-up-leave-to {
+    opacity: 0;
+    transform: none;
+  }
+  .modal-overlay.is-sheet-mobile.fade-up-enter-active .modal-panel.is-sheet-mobile {
+    transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .modal-overlay.is-sheet-mobile.fade-up-leave-active .modal-panel.is-sheet-mobile {
+    transition: transform 180ms ease-in;
+  }
+  .modal-overlay.is-sheet-mobile.fade-up-enter-from .modal-panel.is-sheet-mobile,
+  .modal-overlay.is-sheet-mobile.fade-up-leave-to .modal-panel.is-sheet-mobile {
+    transform: translate3d(0, 100%, 0);
+  }
+}
 </style>

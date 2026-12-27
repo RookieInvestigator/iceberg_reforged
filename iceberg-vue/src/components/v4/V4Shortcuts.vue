@@ -52,10 +52,10 @@ const GROUPS = [
 </script>
 
 <template>
-  <BaseModal :title="t('shortcutsTitle')" size="md" @close="emit('close')">
+  <BaseModal :title="t('shortcutsTitle')" size="md" :mobileSheet="true" @close="emit('close')">
     <div class="v4-sc-body">
       <section v-for="g in GROUPS" :key="g.labelKey" class="v4-sc-group">
-        <h3 class="v4-sc-h">{{ t(g.labelKey) }}</h3>
+        <h3 class="v4-sec-title">{{ t(g.labelKey) }}</h3>
         <dl class="v4-sc-list">
           <template v-for="r in g.rows" :key="r.descKey">
             <dt class="v4-sc-keys">
@@ -78,24 +78,6 @@ const GROUPS = [
 .v4-sc-group + .v4-sc-group {
   padding-top: 0.875rem;
   border-top: 1px solid var(--white-05);
-}
-.v4-sc-h {
-  margin: 0;
-  font-size: var(--font-tiny);
-  font-weight: 400;
-  text-transform: uppercase;
-  letter-spacing: 0.14em;
-  color: var(--white-30);
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-}
-.v4-sc-h::before {
-  content: '';
-  width: 3px; height: 3px;
-  border-radius: 50%;
-  background: var(--color-accent);
-  flex: none;
 }
 .v4-sc-list {
   display: grid;

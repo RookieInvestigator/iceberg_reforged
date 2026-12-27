@@ -248,6 +248,8 @@ void main() {
 
 const GLYPH_FS = `#version 300 es
 precision highp float;
+precision highp int;
+precision highp sampler2D;
 
 uniform sampler2D u_sdfAtlas;
 uniform sampler2D u_iconAtlas;
@@ -269,6 +271,7 @@ uniform vec2 u_emojiShadowOff;
 uniform float u_emojiShadowA;
 uniform float u_sharpness;
 uniform float u_weightBias;
+uniform float u_debugMode;
 
 in vec2 v_uv;
 in vec2 v_cellMin;
@@ -320,7 +323,8 @@ void main() {
   // 正文 SDF 字形 (kind == 0)
   float edge = 0.75 - clamp(u_weightBias, -0.08, 0.08); // 1.0 - SDF_CUTOFF(0.25) ± 光学字重微调
   float sdfVal = texture(u_sdfAtlas, v_uv).r;
-  float pxScale = max(0.001, v_scale * u_dpr);
+  float glyphScale = max(v_scale, 0.001);
+  float pxScale = glyphScale * u_dpr;
   float d = (edge - sdfVal) * SDF_R * pxScale;
 
   float tipHover = v_hover * (1.0 - u_detailModal);
@@ -334,7 +338,9 @@ void main() {
   vec3 fillCol = mix(normalCol, darkInk, darkT);
 
   float baseAa = mix(0.28, 0.36, u_ultra);
-  float aa = clamp(baseAa / max(0.4, u_sharpness), 0.11, 0.68);
+  // 抗锯齿宽度同时参考固定基准与距离场在屏幕空间的导数，适配不同 DPR / 渲染尺度
+  float derivativeAa = 0.5 * fwidth(d);
+  float aa = clamp(max(baseAa, derivativeAa) / max(0.4, u_sharpness), 0.11, 0.68);
   float fc = clamp(0.5 - d / (aa * 2.0), 0.0, 1.0);
   if (darkT >= 0.996) {
     float a = fc * op;
@@ -362,19 +368,26 @@ void main() {
   float shadowA = 0.0;
   if (u_ultra < 0.5 && u_shadowA > 0.002) {
     float dirX = v_flipX > 0.5 ? -1.0 : 1.0;
-    vec2 shift = vec2(u_shadowOff.x * dirX, u_shadowOff.y) / (max(0.2, v_scale) * u_sdfTexSize);
+    vec2 shift = vec2(u_shadowOff.x * dirX, u_shadowOff.y) / (glyphScale * u_sdfTexSize);
     vec2 sUv = clamp(v_uv - shift, v_cellMin, v_cellMax);
     float sVal = texture(u_sdfAtlas, sUv).r;
-    if (sVal > 0.004) {
-      float sd = (edge - sVal) * SDF_R * pxScale;
-      float maxDist = edge * SDF_R * pxScale;
-      float blurPx = min(max(0.2, u_shadowBlur) * u_dpr, maxDist * 0.92);
-      float edgeFade = smoothstep(0.0, 0.12, sVal);
-      shadowA = smoothstep(blurPx, -0.5 * u_dpr, sd) * edgeFade * u_shadowA * (1.0 - darkT);
-    }
+    float sd = (edge - sVal) * SDF_R * pxScale;
+    float maxDist = edge * SDF_R * pxScale;
+    float blurPx = min(max(0.2, u_shadowBlur) * u_dpr, maxDist * 0.92);
+    float edgeFade = smoothstep(0.0, 0.12, sVal);
+    // smoothstep 要求 edge0 < edge1：用 1 - smoothstep(内缘, 模糊半径) 表达反向渐变
+    float shadowCoverage = 1.0 - smoothstep(-0.5 * u_dpr, blurPx, sd);
+    shadowA = shadowCoverage * edgeFade * u_shadowA * (1.0 - darkT);
   }
 
   float bgA = max(oc, shadowA);
+  if (u_debugMode > 0.5) {
+    if (u_debugMode < 1.5) { outColor = vec4(vec3(fc), 1.0); return; }
+    if (u_debugMode < 2.5) { outColor = vec4(vec3(oc), 1.0); return; }
+    if (u_debugMode < 3.5) { outColor = vec4(vec3(shadowA), 1.0); return; }
+    outColor = vec4(vec3(bgA), 1.0);
+    return;
+  }
   vec4 fg = vec4(fillCol * fc, fc);
   vec4 col = fg + vec4(0.0, 0.0, 0.0, bgA) * (1.0 - fg.a);
   col *= op;
@@ -425,14 +438,18 @@ void main() {
   float maxWave = max(max(u_pingBoxHalf.x, u_pingBoxHalf.y) + 92.0, 138.0);
   float ease1 = 1.0 - pow(1.0 - t, 2.6);
   float waveR1 = mix(8.0, maxWave, ease1);
-  float ring1 = exp(-pow((r - waveR1) * 0.145, 2.0)) * (1.0 - smoothstep(0.42, 1.0, t));
+  float ring1D = (r - waveR1) * 0.145;
+  float ring1 = exp(-ring1D * ring1D) * (1.0 - smoothstep(0.42, 1.0, t));
 
   float p2 = clamp((t - 0.14) / 0.86, 0.0, 1.0);
   float ease2 = 1.0 - pow(1.0 - p2, 2.2);
   float waveR2 = mix(4.0, maxWave * 0.78, ease2);
-  float ring2 = exp(-pow((r - waveR2) * 0.18, 2.0)) * step(0.14, t) * (1.0 - smoothstep(0.42, 1.0, p2)) * 0.62;
+  float ring2D = (r - waveR2) * 0.18;
+  float ring2 = exp(-ring2D * ring2D) * step(0.14, t) * (1.0 - smoothstep(0.42, 1.0, p2)) * 0.62;
 
-  float halo = smoothstep(max(u_pingBoxHalf.x + 28.0, 56.0), 0.0, length(v_px / vec2(1.4, 0.95)))
+  float haloRadius = max(u_pingBoxHalf.x + 28.0, 56.0);
+  float haloDist = length(v_px / vec2(1.4, 0.95));
+  float halo = (1.0 - smoothstep(0.0, haloRadius, haloDist))
     * (1.0 - smoothstep(0.0, 0.55, t)) * 0.22;
 
   float alpha = ring1 * 0.78 + ring2 + halo;
@@ -449,7 +466,8 @@ void main() {
     vec2 box = u_pingBoxHalf + pad;
 
     // 轻微过冲呼吸感：锁定到位时轻轻“咔”一下
-    float settle = exp(-pow((t - 0.34) * 14.0, 2.0));
+    float settleD = (t - 0.34) * 14.0;
+    float settle = exp(-settleD * settleD);
     box -= vec2(settle * 2.5, settle * 2.0);
 
     float strokeW = 1.75;
@@ -485,7 +503,9 @@ void main() {
       * (1.0 - smoothstep(box.y - 2.0, box.y + 2.0, ap.y));
     float flash = settle * inside * 0.24;
 
-    float bracketGlow = (exp(-pow(distH * 0.22, 2.0)) * inH + exp(-pow(distV * 0.22, 2.0)) * inV)
+    float glowHD = distH * 0.22;
+    float glowVD = distV * 0.22;
+    float bracketGlow = (exp(-glowHD * glowHD) * inH + exp(-glowVD * glowVD) * inV)
       * 0.22 * retVis;
 
     alpha = clamp(alpha * 0.72 + bracket * 0.98 + frameBox + ticks + flash + bracketGlow, 0.0, 1.0);
@@ -612,6 +632,9 @@ export class V4WebGLWallEngine {
   private dpr = 1
   private maxViewportDim = 4096
   private renderScale = 1.0
+  private forcedDpr: number | null = null
+  private debugMode = 0
+  private governorEnabled = true
   private slowTicks = 0
   private fastTicks = 0
   private fpsWinStart = 0
@@ -669,6 +692,25 @@ export class V4WebGLWallEngine {
     this.overscanRatio = opts.overscanRatio ?? 0.22
     this.onStats = opts.onStats
     this.onContextLost = opts.onContextLost
+
+    // 渲染调试参数：?glDpr=0.75|1|1.5|2|3 强制逻辑 DPR；?glScale=1 固定 renderScale；
+    // ?glGovernor=0 关闭动态分辨率稳压；?glDebug=fill|stroke|shadow|combined 输出通道
+    if (typeof window !== 'undefined') {
+      const sp = new URLSearchParams(window.location.search)
+      const rawDpr = sp.get('glDpr')
+      if (rawDpr !== null && Number.isFinite(Number(rawDpr))) {
+        this.forcedDpr = Number(rawDpr)
+        this.governorEnabled = false
+      }
+      const rawScale = sp.get('glScale')
+      if (rawScale !== null && Number.isFinite(Number(rawScale))) {
+        this.renderScale = Math.max(0.5, Math.min(1.5, Number(rawScale)))
+        this.governorEnabled = false
+      }
+      if (sp.get('glGovernor') === '0') this.governorEnabled = false
+      const dbg = (sp.get('glDebug') || '').toLowerCase()
+      this.debugMode = dbg === 'fill' ? 1 : dbg === 'stroke' ? 2 : dbg === 'shadow' ? 3 : dbg === 'combined' ? 4 : 0
+    }
 
     const gl = this.canvas.getContext('webgl2', {
       alpha: true,
@@ -1032,7 +1074,8 @@ export class V4WebGLWallEngine {
       this.markDirty()
       return
     }
-    if (this.hoverItemIdx >= 0 && this.hoverCurT > 0.01) {
+    const hadHover = this.hoverItemIdx >= 0 && this.hoverCurT > 0.01
+    if (hadHover) {
       this.prevHoverItemIdx = this.hoverItemIdx
       this.prevHoverT = this.hoverCurT
     }
@@ -1041,6 +1084,11 @@ export class V4WebGLWallEngine {
     if (itemIdx === this.prevHoverItemIdx) {
       this.prevHoverItemIdx = -1
       this.prevHoverT = 0
+    }
+    if (itemIdx < 0 && this.prevHoverItemIdx < 0) {
+      this.animatingHover = false
+      this.markDirty()
+      return
     }
     this.animatingHover = true
     this.lastRafTime = performance.now()
@@ -1078,7 +1126,11 @@ export class V4WebGLWallEngine {
     this.ch = Math.max(1, Math.min(this.vh + this.overscan * 2, Math.max(this.worldH, this.vh)))
     const safeLimit = Math.max(1024, this.maxViewportDim)
     const maxFitDpr = Math.min(safeLimit / this.vw, safeLimit / this.ch)
-    this.dpr = Math.max(0.5, Math.min(baseDpr, maxFitDpr))
+    const autoDpr = Math.max(0.5, Math.min(baseDpr, maxFitDpr))
+    // 强制 DPR 同时作用于 canvas backing store 与 shader 的 u_dpr，保证二者一致
+    this.dpr = this.forcedDpr !== null
+      ? Math.max(0.5, Math.min(this.forcedDpr, maxFitDpr))
+      : autoDpr
 
     const targetW = Math.max(1, Math.round(this.vw * this.dpr))
     const targetH = Math.max(1, Math.round(this.ch * this.dpr))
@@ -1370,8 +1422,11 @@ export class V4WebGLWallEngine {
 
   setPaused(paused: boolean) {
     this.paused = paused
-    if (!paused) this.schedule()
-    else if (this.rafId) {
+    if (!paused) {
+      this.lastRafTime = performance.now()
+      this.dirty = true
+      this.schedule()
+    } else if (this.rafId) {
       cancelAnimationFrame(this.rafId)
       this.rafId = 0
     }
@@ -1519,7 +1574,7 @@ export class V4WebGLWallEngine {
 
   /** 双向迟滞稳压器：掉帧时下降保流畅，稳定富余时平滑回升清晰度 */
   private updateGovernor(fps: number) {
-    if (this.flags.ultra) return
+    if (this.flags.ultra || !this.governorEnabled) return
     if (fps < 44 && this.renderScale > 0.65) {
       this.fastTicks = 0
       if (++this.slowTicks >= 3) {
@@ -1638,6 +1693,7 @@ export class V4WebGLWallEngine {
       gl.uniform1f(gp.u('u_emojiShadowA'), t.emojiShadowA)
       gl.uniform1f(gp.u('u_sharpness'), Math.max(0.4, Math.min(2.5, t.fontSharpness || 1)))
       gl.uniform1f(gp.u('u_weightBias'), Math.max(-0.08, Math.min(0.08, t.fontWeightBias || 0)))
+      gl.uniform1f(gp.u('u_debugMode'), this.debugMode)
 
       gl.activeTexture(gl.TEXTURE0)
       gl.bindTexture(gl.TEXTURE_2D, this.stateTex)

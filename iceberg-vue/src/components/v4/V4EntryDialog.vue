@@ -7,7 +7,7 @@ import { useRoute } from 'vue-router'
 import { useMediaQuery } from '@vueuse/core'
 import {
   Calendar, Check, ChevronLeft, ChevronRight, CircleDashed, Copy, ExternalLink,
-  Heart, LocateFixed, MessageCircle, PenLine, Search, Shuffle, Star, TriangleAlert, X, Zap,
+  Heart, LocateFixed, MessageCircle, MoreHorizontal, PenLine, Search, Shuffle, Star, TriangleAlert, X, Zap,
 } from '@lucide/vue'
 import { isSafeHttpUrl } from '../../lib/data'
 import { contributorLabel } from '../../lib/iceberg/appendix'
@@ -66,6 +66,8 @@ const hydrating = computed(() => {
 const dlgRef = ref<HTMLElement | null>(null)
 const bodyRef = ref<HTMLElement | null>(null)
 const commentSectionEl = ref<HTMLElement | null>(null)
+const moreWrapRef = ref<HTMLElement | null>(null)
+const moreOpen = ref(false)
 const feedbackOpen = ref(false)
 
 const itemId = toRef(() => activeItem.value?.id)
@@ -189,6 +191,7 @@ watch(() => [activeItem.value?.id, commentsOpen.value] as const, ([id], prev) =>
   const switched = !!prev && id !== prev[0]
   if (switched) {
     feedbackOpen.value = false
+    moreOpen.value = false
     void nextTick(() => {
       if (bodyRef.value) bodyRef.value.scrollTop = 0
       scheduleOverflowMeasure()
@@ -199,6 +202,22 @@ watch(() => [activeItem.value?.id, commentsOpen.value] as const, ([id], prev) =>
   prefetchAdjacent(view.value)
 })
 
+watch(isMobile, (mobile) => {
+  if (!mobile) moreOpen.value = false
+})
+
+watch(feedbackOpen, (open) => {
+  if (open) moreOpen.value = false
+})
+
+function onShellPointerDown(e: PointerEvent) {
+  if (!moreOpen.value) return
+  const target = e.target as Node | null
+  if (moreWrapRef.value && target && !moreWrapRef.value.contains(target)) {
+    moreOpen.value = false
+  }
+}
+
 function getFocusable(container: HTMLElement): HTMLElement[] {
   return Array.from(container.querySelectorAll<HTMLElement>(
     'a[href], button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])',
@@ -207,6 +226,8 @@ function getFocusable(container: HTMLElement): HTMLElement[] {
 
 let unlockOverlay: (() => void) | null = null
 let previousFocus: HTMLElement | null = null
+let previousFocusVisible = false
+let suppressFocusRestore = false
 let closeFallbackTimer = 0
 let openOverflowTimer = 0
 
@@ -214,7 +235,10 @@ function acquireOpenState() {
   window.clearTimeout(closeFallbackTimer)
   closeFallbackTimer = 0
   if (!unlockOverlay) {
-    previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    const prev = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    previousFocus = prev
+    previousFocusVisible = Boolean(prev?.matches?.(':focus-visible'))
+    suppressFocusRestore = false
     unlockOverlay = lockOverlay()
   }
   shown.value = true
@@ -240,6 +264,7 @@ function finalizeClose() {
   if (shown.value) return
   cachedView.value = null
   feedbackOpen.value = false
+  moreOpen.value = false
   if (unlockOverlay) {
     const unlock = unlockOverlay
     unlockOverlay = null
@@ -249,12 +274,41 @@ function finalizeClose() {
     dlgRef.value.style.transition = ''
     dlgRef.value.style.transform = ''
   }
-  try {
-    previousFocus?.focus({ preventScroll: true })
-  } catch {
-    // 忽略已销毁的焦点来源
-  }
+  const restoreTarget = previousFocus
+  const shouldRestore = !suppressFocusRestore
+    && restoreTarget
+    && (!restoreTarget.classList.contains('v4-proxy-btn') || previousFocusVisible)
+  suppressFocusRestore = false
+  previousFocusVisible = false
   previousFocus = null
+  if (shouldRestore) {
+    try {
+      restoreTarget.focus({ preventScroll: true })
+    } catch {
+      // 忽略已销毁的焦点来源
+    }
+  }
+}
+
+function onLocateClick(id: string) {
+  moreOpen.value = false
+  suppressFocusRestore = true
+  ctx.locateEntry(id)
+}
+
+function openCommentsFromMore() {
+  moreOpen.value = false
+  openComments()
+}
+
+function copyLinkFromMore(id: string) {
+  copyShareLink(id)
+  moreOpen.value = false
+}
+
+function openFeedbackFromMore() {
+  moreOpen.value = false
+  feedbackOpen.value = true
 }
 
 watch(view, (next) => {
@@ -263,6 +317,7 @@ watch(view, (next) => {
     acquireOpenState()
   } else if (shown.value) {
     shown.value = false
+    moreOpen.value = false
     window.clearTimeout(closeFallbackTimer)
     closeFallbackTimer = window.setTimeout(finalizeClose, 260)
   }
@@ -273,6 +328,10 @@ function onDocKeydown(e: KeyboardEvent) {
   if (feedbackOpen.value || document.querySelector('.modal-overlay')) return
   if (e.key === 'Escape') {
     e.preventDefault()
+    if (moreOpen.value) {
+      moreOpen.value = false
+      return
+    }
     ctx.closeEntry()
     return
   }
@@ -429,7 +488,7 @@ function onOverlayClick(e: MouseEvent) {
         @click.stop
         @keydown="onDialogKeydown"
       >
-        <div class="v4-dlg-shell">
+        <div class="v4-dlg-shell" @pointerdown.capture="onShellPointerDown">
           <div
             class="v4-sheet-handle-wrap"
             @touchstart.passive="onHandleTouchStart"
@@ -464,14 +523,14 @@ function onOverlayClick(e: MouseEvent) {
                 :href="searchHref"
                 target="_blank"
                 rel="noopener"
-                class="v4-dlg-search-btn"
+                class="v4-icon-btn v4-dlg-search-btn"
                 :class="{ 'is-touch': isMobile }"
                 :title="t('searchThisEntry')"
                 :aria-label="t('searchThisEntry')"
               >
                 <Search :size="16" :stroke-width="2" />
               </a>
-              <button type="button" class="v4-dlg-x v4-dlg-close" :aria-label="t('close')" @click="ctx.closeEntry()">
+              <button type="button" class="v4-icon-btn v4-dlg-close" :aria-label="t('close')" @click="ctx.closeEntry()">
                 <X :size="18" :stroke-width="2" />
               </button>
             </div>
@@ -655,7 +714,7 @@ function onOverlayClick(e: MouseEvent) {
           </div>
 
           <footer class="v4-dlg-foot v2-dock">
-            <div class="v4act-bar" :class="{ 'is-sheet': isMobile }">
+            <div v-if="!isMobile" class="v4act-bar">
               <div class="v4act-group">
                 <button
                   type="button"
@@ -715,7 +774,7 @@ function onOverlayClick(e: MouseEvent) {
                   class="v4act-btn"
                   :title="t('v4DlgLocate')"
                   :aria-label="t('v4DlgLocate')"
-                  @click="ctx.locateEntry(activeItem.id)"
+                  @click="onLocateClick(activeItem.id)"
                 >
                   <LocateFixed :size="15" :stroke-width="1.9" />
                 </button>
@@ -765,6 +824,144 @@ function onOverlayClick(e: MouseEvent) {
                 </button>
               </div>
             </div>
+
+            <div v-else class="v4act-bar is-sheet">
+              <div class="v4act-sheet-left">
+                <div ref="moreWrapRef" class="v4act-more-wrap">
+                  <Transition name="v4-tier-fade">
+                    <div
+                      v-if="moreOpen"
+                      class="v4act-more-pop"
+                      role="menu"
+                      :aria-label="t('v4DlgMoreActions')"
+                    >
+                      <button
+                        type="button"
+                        role="menuitem"
+                        class="v4act-pop-item"
+                        :class="{ 'is-fav': isFav }"
+                        :aria-pressed="isFav"
+                        @click="toggleFav(activeItem.id)"
+                      >
+                        <Star :size="15" :stroke-width="1.9" :fill="isFav ? 'currentColor' : 'none'" />
+                        <span class="v4act-pop-label">{{ isFav ? t('unfavorite') : t('favorite') }}</span>
+                      </button>
+
+                      <button
+                        v-if="supabaseReady"
+                        type="button"
+                        role="menuitem"
+                        class="v4act-pop-item"
+                        :class="{ 'is-active': commentsOpen }"
+                        @click="openCommentsFromMore"
+                      >
+                        <MessageCircle :size="15" :stroke-width="1.9" />
+                        <span class="v4act-pop-label">{{ t('commentsTitle') }}</span>
+                        <span v-if="commentCount > 0" class="v4act-pop-n tabular-nums">{{ commentCount }}</span>
+                      </button>
+
+                      <button
+                        v-if="supabaseReady"
+                        type="button"
+                        role="menuitem"
+                        class="v4act-pop-item"
+                        :class="{ 'is-liked': liked }"
+                        :disabled="updatingLike"
+                        :aria-pressed="liked"
+                        @click="toggleItemLike()"
+                      >
+                        <Heart :size="15" :stroke-width="1.9" :fill="liked ? 'currentColor' : 'none'" />
+                        <span class="v4act-pop-label">{{ liked ? t('unlike') : t('like') }}</span>
+                        <span v-if="likeCount > 0" class="v4act-pop-n tabular-nums">{{ likeCount }}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        role="menuitem"
+                        class="v4act-pop-item"
+                        :class="{ 'is-active': copied }"
+                        @click="copyLinkFromMore(activeItem.id)"
+                      >
+                        <Check v-if="copied" :size="15" :stroke-width="2.1" />
+                        <Copy v-else :size="15" :stroke-width="1.9" />
+                        <span class="v4act-pop-label">{{ copied ? t('linkCopied') : t('copyLink') }}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        role="menuitem"
+                        class="v4act-pop-item"
+                        @click="openFeedbackFromMore"
+                      >
+                        <PenLine :size="15" :stroke-width="1.9" />
+                        <span class="v4act-pop-label">{{ t('feedback') }}</span>
+                      </button>
+                    </div>
+                  </Transition>
+
+                  <button
+                    type="button"
+                    class="v4act-btn v4act-more-btn"
+                    :class="{ 'is-active': moreOpen, 'has-mark': isFav || liked || commentsOpen || commentCount > 0 }"
+                    :aria-expanded="moreOpen"
+                    aria-haspopup="menu"
+                    :title="t('v4DlgMoreActions')"
+                    :aria-label="t('v4DlgMoreActions')"
+                    @click="moreOpen = !moreOpen"
+                  >
+                    <MoreHorizontal :size="18" :stroke-width="2" />
+                    <span v-if="isFav || liked || commentsOpen || commentCount > 0" class="v4act-more-dot" aria-hidden="true" />
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  class="v4act-btn"
+                  :title="t('v4DlgLocate')"
+                  :aria-label="t('v4DlgLocate')"
+                  @click="onLocateClick(activeItem.id)"
+                >
+                  <LocateFixed :size="17" :stroke-width="1.9" />
+                </button>
+              </div>
+
+              <div class="v4act-sheet-right">
+                <button
+                  type="button"
+                  class="v4-ctrl-btn v4act-rand-sheet"
+                  :title="randMode === 'quick' ? t('v4FabRandQuickTitle') : t('v4DlgRandTitle')"
+                  :aria-label="t('randomEntry')"
+                  @click="ctx.pickAndShowRandom()"
+                >
+                  <Zap v-if="randMode === 'quick'" :size="16" :stroke-width="2" />
+                  <Shuffle v-else :size="16" :stroke-width="1.9" />
+                </button>
+
+                <div class="v4-seg v4act-step-seg" role="group" :aria-label="`${t('prevEntry')} / ${t('nextEntry')}`">
+                  <button
+                    type="button"
+                    class="v4-seg-btn v4act-seg-step"
+                    :disabled="!activeItem.prevId"
+                    :title="t('prevEntry')"
+                    :aria-label="t('prevEntry')"
+                    @click="activeItem.prevId && ctx.openEntryDialog(activeItem.prevId, activeItem.id)"
+                  >
+                    <ChevronLeft :size="18" :stroke-width="2.1" />
+                  </button>
+                  <span class="v4act-seg-div" aria-hidden="true" />
+                  <button
+                    type="button"
+                    class="v4-seg-btn v4act-seg-step"
+                    :disabled="!activeItem.nextId"
+                    :title="t('nextEntry')"
+                    :aria-label="t('nextEntry')"
+                    @click="activeItem.nextId && ctx.openEntryDialog(activeItem.nextId, activeItem.id)"
+                  >
+                    <ChevronRight :size="18" :stroke-width="2.1" />
+                  </button>
+                </div>
+              </div>
+            </div>
           </footer>
         </div>
 
@@ -784,13 +981,6 @@ function onOverlayClick(e: MouseEvent) {
   background: var(--color-modal-bg);
   color: var(--color-text-primary);
   contain: layout style;
-}
-.v4-sheet-handle-wrap {
-  display: none;
-  flex-shrink: 0;
-  justify-content: center;
-  padding: 0.625rem 0 0.25rem;
-  touch-action: none;
 }
 .v4-dlg-head {
   display: flex;
@@ -813,35 +1003,8 @@ function onOverlayClick(e: MouseEvent) {
 }
 .v4-dlg-title-btn:hover { opacity: 0.78; }
 .v4-dlg-title { margin: 0; line-height: 1.3; font-feature-settings: 'palt' 1; overflow-wrap: anywhere; }
-.v4-dlg-head-actions { display: flex; align-items: center; gap: 0.25rem; flex: none; }
-.v4-dlg-search-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 34px;
-  height: 34px;
-  border-radius: 8px;
-  color: var(--white-50);
-  touch-action: manipulation;
-  transition: color 120ms ease, background-color 120ms ease;
-}
-.v4-dlg-search-btn:hover { color: var(--white-90); background: var(--white-05); }
-.v4-dlg-search-btn.is-touch { width: 44px; height: 44px; }
-.v4-dlg-x {
-  display: grid;
-  place-items: center;
-  width: 34px;
-  height: 34px;
-  border: none;
-  border-radius: var(--v4-r-sm);
-  background: transparent;
-  color: var(--white-45);
-  line-height: 1;
-  cursor: pointer;
-  touch-action: manipulation;
-  transition: color 120ms ease, background-color 120ms ease;
-}
-.v4-dlg-x:hover { color: var(--white-90); background: var(--white-06); }
+.v4-dlg-head-actions { display: flex; align-items: center; gap: 0.2rem; flex: none; }
+.v4-dlg-search-btn.is-touch { width: 40px; height: 40px; }
 .v4-dlg-main { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .v4-dlg-swipe {
   position: relative;
@@ -1071,7 +1234,6 @@ function onOverlayClick(e: MouseEvent) {
   touch-action: manipulation;
   transition: color 120ms ease, background-color 120ms ease, transform 100ms ease;
 }
-.v4act-bar.is-sheet .v4act-btn { min-width: 44px; height: 44px; }
 .v4act-btn:hover:not(:disabled) { color: var(--white-92); background: var(--white-06); }
 .v4act-btn:active:not(:disabled) { transform: scale(0.93); }
 .v4act-btn:disabled { opacity: 0.25; cursor: default; }
@@ -1079,6 +1241,124 @@ function onOverlayClick(e: MouseEvent) {
 .v4act-btn.is-liked { color: var(--color-danger); }
 .v4act-btn.is-active { color: var(--color-accent-soft); }
 .v4act-n { line-height: 1; font-size: var(--font-tiny); }
+
+/* 移动端精简单行：左侧折叠社交菜单 + 定位，右侧随机 + 极简上下条分段步进器 */
+.v4act-bar.is-sheet {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+.v4act-sheet-left,
+.v4act-sheet-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+.v4act-bar.is-sheet .v4act-btn {
+  width: 38px;
+  height: 38px;
+  min-width: 38px;
+  padding: 0;
+}
+.v4act-more-wrap {
+  position: relative;
+  display: inline-flex;
+}
+.v4act-more-btn {
+  position: relative;
+}
+.v4act-more-btn.is-active {
+  background: var(--white-08);
+  color: var(--white-95);
+}
+.v4act-more-dot {
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--color-accent-bright, #ff9a3c);
+}
+.v4act-more-pop {
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 8px);
+  z-index: 20;
+  min-width: 9.2rem;
+  padding: 5px;
+  border: 1px solid var(--white-12);
+  border-radius: 12px;
+  background: var(--color-modal-bg, #111111);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.58);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.v4act-pop-item {
+  appearance: none;
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  width: 100%;
+  padding: 0.55rem 0.65rem;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--white-75);
+  font-family: inherit;
+  font-size: var(--font-xs);
+  font-weight: 500;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+.v4act-pop-item:hover:not(:disabled) {
+  background: var(--white-06);
+  color: var(--white-95);
+}
+.v4act-pop-item:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+.v4act-pop-item.is-fav { color: var(--color-fav); }
+.v4act-pop-item.is-liked { color: var(--color-danger); }
+.v4act-pop-item.is-active { color: var(--color-accent-soft); }
+.v4act-pop-label { flex: 1; }
+.v4act-pop-n {
+  font-size: var(--font-micro);
+  color: var(--white-45);
+}
+.v4act-rand-sheet {
+  flex: none;
+  width: 38px;
+  height: 38px;
+  padding: 0;
+}
+.v4act-step-seg {
+  height: 38px;
+  padding: 2px;
+  gap: 0;
+}
+.v4act-seg-step {
+  flex: none;
+  width: 42px;
+  height: 34px;
+  padding: 0;
+}
+.v4act-seg-step:disabled {
+  opacity: 0.28;
+  cursor: default;
+}
+.v4act-seg-div {
+  width: 1px;
+  height: 16px;
+  background: var(--white-08);
+  flex: none;
+}
 
 @media (max-width: 1023px) {
   .v4-sheet-handle-wrap { display: flex; }
@@ -1089,9 +1369,9 @@ function onOverlayClick(e: MouseEvent) {
     border-bottom-color: var(--white-05);
   }
   .v4-dlg-title-btn { padding: 0.25rem 0; }
-  .v4-dlg-head-actions { margin-right: -10px; }
+  .v4-dlg-head-actions { margin-right: -6px; }
   .v4-dlg-body { padding: 0.625rem 1rem 0.9rem; }
-  .v4-dlg-foot { padding-bottom: max(0.5rem, env(safe-area-inset-bottom, 0px)); }
+  .v4-dlg-foot { padding: 0.45rem 0.85rem max(0.55rem, env(safe-area-inset-bottom, 0px)); }
 }
 @media (prefers-reduced-motion: reduce) {
   .v4e-body { animation: none; }
