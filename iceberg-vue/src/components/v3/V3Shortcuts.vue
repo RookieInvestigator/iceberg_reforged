@@ -1,53 +1,55 @@
 <script setup lang="ts">
 import BaseModal from '../modals/BaseModal.vue'
+import { useI18n } from '../../lib/useI18n'
 
 const emit = defineEmits<{ close: [] }>()
+const { t } = useI18n()
 
 const GROUPS = [
   {
-    title: '全局',
+    labelKey: 'scGroupGlobal',
     rows: [
-      { keys: ['/'], desc: '聚焦搜索框' },
-      { keys: ['⌘', 'K'], desc: '搜索速查（直达结果）' },
-      { keys: ['F'], desc: '打开 / 关闭筛选面板' },
-      { keys: ['R'], desc: '随机抽一个词条' },
-      { keys: ['?'], desc: '显示这张快捷键表' },
-      { keys: ['Esc'], desc: '关闭浮层 / 失焦搜索框' },
+      { keys: ['/'], descKey: 'scFocusSearch' },
+      { keys: ['⌘', 'K'], descKey: 'scQuickLookup' },
+      { keys: ['F'], descKey: 'scToggleFilter' },
+      { keys: ['R'], descKey: 'scRandomV3' },
+      { keys: ['?'], descKey: 'scShowHelp' },
+      { keys: ['Esc'], descKey: 'scCloseOrBlur' },
     ],
   },
   {
-    title: '词条详情内',
+    labelKey: 'scGroupDetail',
     rows: [
-      { keys: ['←'], desc: '上一条（按当前筛选与排序）' },
-      { keys: ['→'], desc: '下一条' },
-      { keys: ['F'], desc: '收藏 / 取消收藏' },
-      { keys: ['Esc'], desc: '关闭详情' },
+      { keys: ['←'], descKey: 'scPrevEntry' },
+      { keys: ['→'], descKey: 'scNextEntry' },
+      { keys: ['F'], descKey: 'scToggleFav' },
+      { keys: ['Esc'], descKey: 'scCloseDetail' },
     ],
   },
   {
-    title: '搜索',
+    labelKey: 'scGroupSearch',
     rows: [
-      { keys: ['↑', '↓'], desc: '在速查结果里移动' },
-      { keys: ['↵'], desc: '打开选中的词条' },
+      { keys: ['↑', '↓'], descKey: 'scSearchMove' },
+      { keys: ['↵'], descKey: 'scSearchOpen' },
     ],
   },
 ] as const
 </script>
 
 <template>
-  <BaseModal title="快捷键" size="md" @close="emit('close')">
+  <BaseModal :title="t('shortcutsTitle')" size="md" @close="emit('close')">
     <div class="v3-sc-body">
-      <section v-for="g in GROUPS" :key="g.title" class="v3-sc-group">
-        <h3 class="v3-sc-h">{{ g.title }}</h3>
+      <section v-for="g in GROUPS" :key="g.labelKey" class="v3-sc-group">
+        <h3 class="v3-sc-h">{{ t(g.labelKey) }}</h3>
         <dl class="v3-sc-list">
-          <template v-for="r in g.rows" :key="r.desc">
+          <template v-for="r in g.rows" :key="r.descKey">
             <dt class="v3-sc-keys">
               <template v-for="(k, i) in r.keys" :key="i">
                 <span v-if="i > 0" class="v3-sc-plus" aria-hidden="true">+</span>
                 <kbd class="v3-sc-kbd">{{ k }}</kbd>
               </template>
             </dt>
-            <dd class="v3-sc-desc">{{ r.desc }}</dd>
+            <dd class="v3-sc-desc">{{ t(r.descKey) }}</dd>
           </template>
         </dl>
       </section>

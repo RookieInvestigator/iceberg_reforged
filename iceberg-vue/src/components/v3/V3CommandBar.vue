@@ -87,13 +87,28 @@ const curTierText = computed(() => {
   return curTier.value ? tierDisplayName(curTier.value) : t('entries')
 })
 
-// 输入防抖写回 filterStore.searchQuery
+// 输入框显示值用本地即时 ref，store 的 searchQuery 只驱动搜索结果。
+// 不能把 :value 直接绑到 store：搜索写回有 150ms 防抖，期间 store 还是旧值，
+// 任何一次重渲染都会把用户正在输入的内容回滚成旧值 —— 按住删除键时表现为
+// 「一直删不掉」：每次删除都被防抖重置，DOM 又被旧值填回去。
+const inputText = ref(query.value)
 let inputTimer = 0
 // 中文输入法组字中：期间不把中间态写回 store（避免打断 composition 造成重复字符），也不把按键当站点动作
 let composing = false
 
+// 外部（清空按钮 / 快捷键 / 其它组件）改 store 时，同步回输入框。
+// 注意：防抖写回 store 后 query 会变成 inputText 的值，此时两者相等，watch 不会反复触发。
+watch(query, (v) => {
+  if (v !== inputText.value) {
+    window.clearTimeout(inputTimer)
+    inputText.value = v
+  }
+})
+
 function onSearchInput(e: Event) {
   const v = (e.target as HTMLInputElement).value
+  // 本地值立即更新，保证按住删除键时 DOM 永远显示用户最新输入，不被重渲染回滚
+  inputText.value = v
   if (composing) return
   window.clearTimeout(inputTimer)
   inputTimer = window.setTimeout(() => searchQuery.set(v), 150)
@@ -435,8 +450,8 @@ defineExpose({ togglePanel, focusSearch, closeDropdowns, panelOpen })
           class="v3-nav-input"
           type="text"
           role="combobox"
-          :value="query"
-          :aria-expanded="suggestOpen && query.trim().length > 0"
+          :value="inputText"
+          :aria-expanded="suggestOpen && inputText.trim().length > 0"
           aria-controls="v3-suggest"
           :aria-activedescendant="suggestOpen && suggestIdx >= 0 ? 'v3-opt-' + suggestIdx : undefined"
           :placeholder="t('search')"

@@ -3,6 +3,7 @@ import type {
   AppendixData,
   CategoryRecord,
   ContributorRecord,
+  EntityRecord,
   ExtraRecord,
   ReadingRecord,
 } from './appendix'
@@ -64,6 +65,8 @@ export interface WallIndexPayload {
   extra: Record<string, ExtraRecord[]>
   reading: Record<string, ReadingRecord[]>
   references: Record<string, ReferenceLink[]>
+  /** item_id → 抽取实体（地名/时间/名词/平台），供主页关联词条打分使用 */
+  entities: Record<string, EntityRecord>
 }
 
 export interface TierShardItem {
@@ -268,6 +271,7 @@ export function compileIcebergDataset(
     extra: Object.fromEntries(appendix.extra),
     reading: Object.fromEntries(appendix.reading),
     references: Object.fromEntries(appendix.references),
+    entities: Object.fromEntries(appendix.entities),
   }
 
   const primary = defaultStyle === 'curly' ? curly : corner
@@ -390,6 +394,7 @@ export function createEmptyV3Dataset(): V3Dataset {
     contributors: new Map(),
     extra: new Map(),
     categoryRecords: new Map(),
+    entities: new Map(),
   }
 }
 
@@ -465,5 +470,6 @@ export function buildV3DatasetFromShards(
     contributors: new Map(Object.entries(wi.contributors || {})),
     extra: new Map(Object.entries(wi.extra || {})),
     categoryRecords: new Map(Object.entries(wi.categories || {})),
+    entities: new Map(Object.entries(wi.entities || {})),
   }
 }

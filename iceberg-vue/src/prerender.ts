@@ -64,13 +64,6 @@ function itemsOfCategory(category: string) {
 
 const CATEGORY_NAMES = Object.keys((data.categoryColors as Record<string, string>) || {})
 
-
-const featureModules = import.meta.glob('./data/features/*.md', {
-  query: '?raw',
-  import: 'default',
-  eager: true,
-}) as Record<string, string>
-
 function esc(s: string): string {
   return s
     .replace(/&/g, '&amp;')
@@ -136,30 +129,11 @@ function nav(): string {
     <a href="${base}" class="text-sky-300 hover:text-sky-200">冰山图</a>
     <a href="${base}home/" class="text-sky-300 hover:text-sky-200">首页</a>
     <a href="${base}handbook/" class="text-sky-300 hover:text-sky-200">手册</a>
-    <a href="${base}features/" class="text-sky-300 hover:text-sky-200">专题</a>
     <a href="${base}on-this-day/" class="text-sky-300 hover:text-sky-200">历史上的今天</a>
     <a href="${base}ancient-book/" class="text-sky-300 hover:text-sky-200">古籍</a>
     <a href="${base}stars/" class="text-sky-300 hover:text-sky-200">词条星图</a>
     <a href="${base}3d/" class="text-sky-300 hover:text-sky-200">3D 冰山</a>
   </nav>`
-}
-
-function parseFrontmatter(src: string): Record<string, string> {
-  const m = src.match(/^---\r?\n([\s\S]*?)\r?\n---/)
-  if (!m) return {}
-  const out: Record<string, string> = {}
-  for (const line of m[1].split(/\r?\n/)) {
-    const i = line.indexOf(':')
-    if (i <= 0) continue
-    const k = line.slice(0, i).trim()
-    const v = line.slice(i + 1).trim().replace(/^['"]|['"]$/g, '')
-    if (k) out[k] = v
-  }
-  return out
-}
-
-function stripFrontmatter(src: string): string {
-  return src.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, '').replace(/\[item:[^\]]+\]/g, '').trim()
 }
 
 function homeHtml(): string {
@@ -351,28 +325,6 @@ function handbookHtml(): string {
   </div>`
 }
 
-/**
- * 占位专题不产出可索引页面。
- *
- * `000-placeholder.md` 只是演示专题系统用法的样例（标题写着「示例专题」），
- * 一旦预渲染就成了一个真实 URL：被爬虫抓到 → 收录一个「示例专题 · 待完善」的空壳，
- * 拉低整站质量信号。它以 `000-` 前缀标记，这里统一过滤掉：
- * 不参与列表渲染、不预渲染、不进 sitemap。写真实专题时用正常 slug 即可。
- */
-const PLACEHOLDER_SLUG = /^000-/
-
-function featureEntries(): Array<{ slug: string; fm: Record<string, string> }> {
-  return Object.entries(featureModules)
-    .map(([path, src]) => {
-      const slug = path.split('/').pop()!.replace(/\.md$/, '')
-      return { slug, fm: parseFrontmatter(src) }
-    })
-    .filter((f) => !PLACEHOLDER_SLUG.test(f.slug))
-    .sort((a, b) => (b.fm.date || '').localeCompare(a.fm.date || ''))
-}
-
-// 专题暂时关闭：原 featuresHtml() / featureDetailHtml() 已随维护页下线而移除。
-// 恢复专题时，从 git 历史取回这两个函数，并把 /features 分支的 maintenanceHtml 换回。
 
 /**
  * 静态壳渲染**全年档案**（按 MM-DD 分组的全部记录），而不是「今天」的记录。
@@ -446,20 +398,6 @@ function ancientBookHtml(): string {
   </div>`
 }
 
-/**
- * 维护页静态壳（3D 冰山 / 专题暂时关闭期间）。
- * 与客户端 MaintenanceNotice 同一套文案；noindex 由 headFor 的 noindex 选项下发。
- * 三个旧壳（threeDHtml / featuresHtml / featureDetailHtml）已随下线移除，恢复见 git 历史。
- */
-function maintenanceHtml(title: string, message: string): string {
-  return `<div class="max-w-3xl mx-auto px-6 py-10 text-white">
-    <p class="text-xs uppercase tracking-[0.16em] text-amber-400">暂停开放</p>
-    <h1 class="mt-3 text-2xl font-black tracking-wider">${title}</h1>
-    <p class="mt-3 text-sm leading-7 text-gray-400">${message}</p>
-    <p class="mt-4 text-sm"><a href="${base}" class="text-sky-300 hover:text-sky-200">← 返回冰山图</a></p>
-    ${nav()}
-  </div>`
-}
 
 function starsHtml(): string {
   const total = Object.values(data.tiers).reduce((n, t) => n + (t?.length || 0), 0)
@@ -485,7 +423,7 @@ function berg3dHtml(): string {
 export async function prerender({ url }: { url: string }) {
   // /dive 已并入 /3d（潜航模式移除），不参与预渲染与 sitemap
   const categoryRoutes = CATEGORY_NAMES.map((name) => `/category/${categorySlug(name)}`)
-  const baseLinks = new Set(['/home', '/handbook', '/features', '/on-this-day', '/ancient-book', '/stars', '/3d', ...categoryRoutes])
+  const baseLinks = new Set(['/home', '/handbook', '/on-this-day', '/ancient-book', '/stars', '/3d', ...categoryRoutes])
 
   if (url === '/') {
     return {
@@ -549,45 +487,6 @@ export async function prerender({ url }: { url: string }) {
               { '@type': 'ListItem', position: 2, name: '手册', item: canonical },
             ],
           },
-        },
-      }),
-    }
-  }
-  if (url === '/features') {
-    // 暂时关闭：静态壳也换成维护页，并从内链集合去掉尚未恢复的专题子页
-    const links = new Set([...baseLinks, ...featureEntries().map((f) => `/features/${f.slug}`)])
-    const canonical = canonicalUrl('/features')
-    return {
-      html: maintenanceHtml('专题', '专题暂时关闭整理中，恢复后会重新开放。可先浏览冰山图与术语表。'),
-      links,
-      head: headFor('/features', `专题维护中 · ${SITE}`, '专题暂时关闭整理中，恢复后会重新开放。', {
-        noindex: true,
-        jsonLd: {
-          '@context': 'https://schema.org',
-          '@type': 'CollectionPage',
-          name: `专题维护中 · ${SITE}`,
-          url: canonical,
-          inLanguage: 'zh-CN',
-          isPartOf: { '@type': 'WebSite', name: SITE, url: SITE_ORIGIN + '/' },
-        },
-      }),
-    }
-  }
-  if (url.startsWith('/features/')) {
-    const slug = url.slice('/features/'.length)
-    const canonical = canonicalUrl(url)
-    return {
-      html: maintenanceHtml('专题', '专题暂时关闭整理中，恢复后会重新开放。可先浏览冰山图与术语表。'),
-      links: baseLinks,
-      head: headFor(url, `专题维护中 · ${SITE}`, '专题暂时关闭整理中，恢复后会重新开放。', {
-        noindex: true,
-        jsonLd: {
-          '@context': 'https://schema.org',
-          '@type': 'WebPage',
-          name: `专题维护中 · ${SITE}`,
-          url: canonical,
-          inLanguage: 'zh-CN',
-          isPartOf: { '@type': 'WebSite', name: SITE, url: SITE_ORIGIN + '/' },
         },
       }),
     }

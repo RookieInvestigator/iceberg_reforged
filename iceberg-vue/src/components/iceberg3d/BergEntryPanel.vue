@@ -10,7 +10,7 @@ import { computed, inject, provide, ref, toRef, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ArrowUpRight } from '@lucide/vue'
 import { isSafeHttpUrl } from '../../lib/data'
-import { handbookLink } from '../../lib/handbook'
+import { handbookLink, termTip } from '../../lib/handbook'
 import { pickLinks } from '../../lib/iceberg/entryLinks'
 import type { EntryView } from '../../lib/iceberg/entryView'
 import { extraBadges } from '../../lib/iceberg/extraCategories'
@@ -31,6 +31,7 @@ import type { BergReadingLayout } from '../../lib/iceberg3d/engine'
 import CommentPanel from '../items/CommentPanel.vue'
 import EntryActions from '../items/EntryActions.vue'
 import EntryMarks from '../items/EntryMarks.vue'
+import TipBubble from '../ui/TipBubble.vue'
 import RichText from '../ui/RichText.vue'
 
 const props = defineProps<{
@@ -159,8 +160,8 @@ defineExpose({
             <div class="flow-meta flow-stagger-1">
               <span v-if="tierLabel" class="flow-tier">{{ tierLabel }}</span>
 
+              <TipBubble v-if="shown.category" :text="termTip(shown.category)" truncate>
               <router-link
-                v-if="shown.category"
                 :to="handbookLink('criteria', shown.category, handbookFrom)"
                 class="flow-cat"
                 :style="{ '--cat': shown.categoryColor || defaultColor }"
@@ -168,10 +169,10 @@ defineExpose({
                 <span class="flow-cat-dot" aria-hidden="true" />
                 <span>{{ shown.category }}</span>
               </router-link>
+              </TipBubble>
 
+              <TipBubble v-for="extra in secondaryCategories" :key="extra.category" :text="termTip(extra.category)" truncate>
               <router-link
-                v-for="extra in secondaryCategories"
-                :key="extra.category"
                 :to="handbookLink('criteria', extra.category, handbookFrom)"
                 class="flow-cat"
                 :style="{ '--cat': extra.color }"
@@ -179,15 +180,16 @@ defineExpose({
                 <span class="flow-cat-dot" aria-hidden="true" />
                 <span>{{ extra.category }}</span>
               </router-link>
+              </TipBubble>
 
+              <TipBubble v-for="tag in shown.tags || []" :key="tag" :text="termTip(tag)" truncate>
               <router-link
-                v-for="tag in shown.tags || []"
-                :key="tag"
                 :to="handbookLink('criteria', tag, handbookFrom)"
                 class="flow-tag"
               >
                 #{{ tag }}
               </router-link>
+              </TipBubble>
 
               <EntryMarks v-if="!isShowcase" :itemId="shown.id" />
             </div>

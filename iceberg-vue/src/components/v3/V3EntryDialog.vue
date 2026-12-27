@@ -261,6 +261,17 @@ function onDialogKeydown(e: KeyboardEvent) {
     toggleFav(cur.id)
   }
 }
+let overlayPressFromSelf = false
+function onOverlayPointerDown(e: PointerEvent) {
+  overlayPressFromSelf = e.target === e.currentTarget
+}
+function onOverlayClick(e: MouseEvent) {
+  const fromSelf = overlayPressFromSelf
+  overlayPressFromSelf = false
+  if (fromSelf && e.target === e.currentTarget) {
+    ctx.closeEntry()
+  }
+}
 </script>
 
 <template>
@@ -268,7 +279,8 @@ function onDialogKeydown(e: KeyboardEvent) {
     <div
       v-if="shown && activeItem"
       class="v3-dlg-overlay"
-      @click.self="ctx.closeEntry()"
+      @pointerdown.capture="onOverlayPointerDown"
+      @click.self="onOverlayClick"
       @touchmove.self.prevent
     >
       <div

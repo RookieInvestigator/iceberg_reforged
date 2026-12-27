@@ -1,5 +1,5 @@
 /**
- * 站点流体背景的统一配色与调参（home / handbook / features / feature-detail / on-this-day 等静态背景页共用）。
+ * 站点流体背景的统一配色与调参（home / handbook / on-this-day 等静态背景页共用）。
  *
  * 调参只改这里，不要在页面里手写色值：
  *   - 亮暗：改 BRIGHTNESS（CSS filter，<1 更暗，>1 提亮，1 = 不变）

@@ -33,7 +33,7 @@ export function getSession() {
   return getClient().auth.getSession()
 }
 
-export function onAuthChange(cb: (session: any) => void) {
+export function onAuthChange(cb: (session: any, event?: string) => void) {
   if (!isSupabaseReady()) return { data: { subscription: { unsubscribe() {} } } }
-  return getClient().auth.onAuthStateChange((_event, session) => cb(session))
+  return getClient().auth.onAuthStateChange((event, session) => cb(session, event))
 }

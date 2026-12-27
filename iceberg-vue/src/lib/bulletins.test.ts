@@ -102,6 +102,17 @@ describe('parseBulletin', () => {
       if (!r.ok) expect(r.error.length, label).toBeGreaterThan(0)
     }
   })
+
+  it('avatar 支持站内相对路径与 http(s) 地址，拒绝危险协议', () => {
+    const rel = parseBulletin('x', '---\ntitle: T\ndate: 2026-01-01\navatar: /assets/iceberg.svg\n---\n')
+    const abs = parseBulletin('x', '---\ntitle: T\ndate: 2026-01-01\navatar: https://example.com/a.png\n---\n')
+    const bad1 = parseBulletin('x', '---\ntitle: T\ndate: 2026-01-01\navatar: javascript:alert(1)\n---\n')
+    const bad2 = parseBulletin('x', '---\ntitle: T\ndate: 2026-01-01\navatar: //evil.com/a.png\n---\n')
+    expect(rel.ok && rel.bulletin.avatar).toBe('/assets/iceberg.svg')
+    expect(abs.ok && abs.bulletin.avatar).toBe('https://example.com/a.png')
+    expect(bad1.ok).toBe(false)
+    expect(bad2.ok).toBe(false)
+  })
 })
 
 describe('bulletinIdFromPath', () => {
@@ -206,9 +217,12 @@ describe('loadBulletins（站内真实公告）', () => {
     expect([...dates].sort((a, b) => b.localeCompare(a))).toEqual(dates)
   })
 
-  // 站内只留在架的欢迎公告；此断言也是 hidden 机制的实地守卫 ——
+  // 站内只留在架的公告；此断言也是 hidden 机制的实地守卫 ——
   // 任何一条旧公告因 frontmatter 拼写（如 `Hidden:`）而漏出，这里立刻失败。
-  it('旧公告已全部隐藏，在架只剩欢迎公告', () => {
-    expect(loadBulletins().map((b) => b.id)).toEqual(['007-welcome'])
+  it('旧公告已全部隐藏，在架包含新版体验特别公告与欢迎公告', () => {
+    const list = loadBulletins()
+    expect(list.map((b) => b.id)).toEqual(['008-v4-preview', '007-welcome'])
+    expect(list[0].special).toBe(true)
+    expect(list[0].ctaTo).toBe('/v4')
   })
 })

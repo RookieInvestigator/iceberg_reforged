@@ -12,6 +12,7 @@ const AboutModal = defineAsyncComponent(() => import('../modals/AboutModal.vue')
 const CopyrightModal = defineAsyncComponent(() => import('../modals/CopyrightModal.vue'))
 const ContactModal = defineAsyncComponent(() => import('../modals/ContactModal.vue'))
 const TermsModal = defineAsyncComponent(() => import('../modals/TermsModal.vue'))
+const FeedbackModal = defineAsyncComponent(() => import('../modals/FeedbackModal.vue'))
 
 const props = withDefaults(defineProps<{
   buildDate?: string
@@ -45,6 +46,7 @@ const showAbout = ref(false)
 const showCopyright = ref(false)
 const showContact = ref(false)
 const showTerms = ref(false)
+const showFeedback = ref(false)
 
 const newerCount = ref(0)
 onMounted(async () => {
@@ -74,6 +76,7 @@ const CC_URL = 'https://creativecommons.org/licenses/by-sa/4.0/deed.zh-hans'
     <p class="v3-colo-note">{{ t('licenseNote') }}</p>
     <nav class="v3-colo-nav">
       <RouterLink to="/">{{ t('navIceberg') }}</RouterLink>
+      <RouterLink to="/v4">{{ t('homeNavV4') }}</RouterLink>
       <RouterLink to="/home">{{ t('navHome') }}</RouterLink>
       <RouterLink to="/3d">{{ t('homeCta2Title') }}</RouterLink>
       <RouterLink to="/handbook">{{ t('handbookTitle') }}</RouterLink>
@@ -82,6 +85,7 @@ const CC_URL = 'https://creativecommons.org/licenses/by-sa/4.0/deed.zh-hans'
       <button type="button" class="v3-colo-linklike" @click="showAbout = true">{{ t('aboutLink') }}</button>
       <button type="button" class="v3-colo-linklike" @click="showCopyright = true">{{ t('copyrightLink') }}</button>
       <button type="button" class="v3-colo-linklike" @click="showContact = true">{{ t('contactLink') }}</button>
+      <button type="button" class="v3-colo-linklike" @click="showFeedback = true">{{ t('feedbackSiteBtn') }}</button>
       <button type="button" class="v3-colo-linklike" @click="showTerms = true">{{ t('termsLink') }}</button>
       <ExportImageButton
         linklike
@@ -90,7 +94,7 @@ const CC_URL = 'https://creativecommons.org/licenses/by-sa/4.0/deed.zh-hans'
         :coverMeta="`${resolvedBuildDate} · ${resolvedEntryCount} ${t('entries')}`"
         :coverIntro="resolvedIntroText"
       />
-      <button type="button" class="v3-colo-linklike" @click="v3Ctx ? v3Ctx.openShortcuts() : emit('shortcuts')">快捷键 (?)</button>
+      <button type="button" class="v3-colo-linklike" @click="v3Ctx ? v3Ctx.openShortcuts() : emit('shortcuts')">{{ `${t('shortcutsTitle')} (?)` }}</button>
     </nav>
     <nav class="v3-colo-nav v3-colo-ext">
       <a :href="SOURCE_URL" target="_blank" rel="noopener noreferrer">IcebergThreads</a>
@@ -108,6 +112,7 @@ const CC_URL = 'https://creativecommons.org/licenses/by-sa/4.0/deed.zh-hans'
     <CopyrightModal v-if="showCopyright" @close="showCopyright = false" />
     <ContactModal v-if="showContact" @close="showContact = false" />
     <TermsModal v-if="showTerms" @close="showTerms = false" />
+    <FeedbackModal v-if="showFeedback" @close="showFeedback = false" />
   </footer>
 </template>
 

@@ -10,12 +10,11 @@ const router = createRouter({
     { path: '/legacy',       redirect: '/' },
     { path: '/v2',           redirect: '/' },
     { path: '/v3',           redirect: '/' },
+    // 第四代并行高性能预览：零改动保留 V3，支持一键切换对比
+    { path: '/v4',           component: () => import('../views/v4/IndexV4View.vue') },
     // 第一代主图入口保留为重定向，老书签不 404
     { path: '/home',         component: () => import('../views/HomeView.vue') },
     { path: '/handbook',     component: () => import('../views/HandbookView.vue') },
-    // 专题：暂时关闭，改为维护页（原 FeaturesView / FeatureDetailView 保留，恢复时换回来）
-    { path: '/features',     component: () => import('../views/FeaturesMaintenanceView.vue') },
-    { path: '/features/:slug', component: () => import('../views/FeaturesMaintenanceView.vue') },
     // 分类聚合页：词条没有独立 URL（深链是 #id 的 hash），全站可索引正文一度只有 8 页。
     // 按 15 个分类聚合后，1461 条正文全部落在真实 URL 上（体积约等于逐条预渲染的 1/22）。
     { path: '/category/:slug',   component: () => import('../views/CategoryView.vue') },

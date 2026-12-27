@@ -2,7 +2,6 @@
 import { ref, watch } from 'vue'
 import { user as userAtom, signUp, signInWithPassword, signInWithOtp, updateNickname, signOut, syncFavoritesWithCloud } from '../../lib/authStore'
 import { fetchUserStats } from '../../lib/supabaseData'
-import { fetchMyFeedback, deleteFeedback, type FeedbackRow } from '../../lib/feedbackData'
 import { isSupabaseReady } from '../../lib/supabase'
 import { useI18n } from '../../lib/useI18n'
 import type { UserStats } from '../../lib/supabaseData'
@@ -24,6 +23,7 @@ const password = ref('')
 const loading = ref(false)
 const errorMsg = ref('')
 const otpSent = ref(false)
+const signupConfirmSent = ref(false)
 const editingNick = ref(false)
 const editNickVal = ref('')
 const showTerms = ref(false)
@@ -31,21 +31,29 @@ const showTerms = ref(false)
 function reset() {
   errorMsg.value = ''
   otpSent.value = false
+  signupConfirmSent.value = false
 }
 
 // P0-4: 各 handler 加 try/catch + finally 复位 loading，避免未配置 Supabase 或网络异常时
 // loading 永久卡 true、产生 unhandled rejection
 async function doRegister() {
   reset()
-  if (!nick.value.trim() || !email.value.trim() || !password.value) return
+  if (!nick.value.trim() || !email.value.trim() || !password.value) {
+    errorMsg.value = t('fieldRequired')
+    return
+  }
   if (password.value.length < 8) {
     errorMsg.value = t('passwordTooShort')
     return
   }
   loading.value = true
   try {
-    const { error } = await signUp(nick.value.trim(), email.value.trim(), password.value)
-    if (error) errorMsg.value = error
+    const { error, needsEmailConfirm } = await signUp(nick.value.trim(), email.value.trim(), password.value)
+    if (error) {
+      errorMsg.value = error
+    } else if (needsEmailConfirm) {
+      signupConfirmSent.value = true
+    }
   } catch (e: any) {
     errorMsg.value = e?.message || t('errorGeneric')
   } finally {
@@ -55,7 +63,10 @@ async function doRegister() {
 
 async function doLogin() {
   reset()
-  if (!email.value.trim() || !password.value) return
+  if (!email.value.trim() || !password.value) {
+    errorMsg.value = t('fieldRequired')
+    return
+  }
   loading.value = true
   try {
     const { error } = await signInWithPassword(email.value.trim(), password.value)
@@ -69,7 +80,10 @@ async function doLogin() {
 
 async function doMagicLink() {
   reset()
-  if (!email.value.trim()) return
+  if (!email.value.trim()) {
+    errorMsg.value = t('fieldRequired')
+    return
+  }
   loading.value = true
   try {
     const { error } = await signInWithOtp(email.value.trim())
@@ -86,7 +100,11 @@ async function doMagicLink() {
 }
 
 async function saveNick() {
-  if (!editNickVal.value.trim()) return
+  errorMsg.value = ''
+  if (!editNickVal.value.trim()) {
+    errorMsg.value = t('fieldRequired')
+    return
+  }
   loading.value = true
   try {
     const { error } = await updateNickname(editNickVal.value.trim())
@@ -102,60 +120,70 @@ async function saveNick() {
   }
 }
 
+async function doSignOut() {
+  if (loading.value) return
+  loading.value = true
+  errorMsg.value = ''
+  try {
+    await signOut()
+  } catch (e: any) {
+    errorMsg.value = e?.message || t('errorGeneric')
+  } finally {
+    loading.value = false
+  }
+}
+
 // ===== 统计 =====
 const stats = ref<UserStats | null>(null)
 const statsError = ref(false)
 const viewedCount = ref(0)
 
+function readViewedCount() {
+  try {
+    viewedCount.value = JSON.parse(localStorage.getItem('iceberg-read-items') || '[]').length
+  } catch {
+    viewedCount.value = 0
+  }
+}
+
 // P1-17: 监听 user atom，登录状态变化（含弹窗内登录）时重新拉取统计
 // P1-18: 拉取失败展示错误提示 + 重试入口（不静默吞错）
+let statsSeq = 0
 async function refreshStats() {
   if (!isSupabaseReady()) return
+  const seq = ++statsSeq
+  const uid = u.value?.id
   statsError.value = false
   try {
     const s = await fetchUserStats()
+    if (seq !== statsSeq || u.value?.id !== uid) return
     if (s) stats.value = s
   } catch {
+    if (seq !== statsSeq || u.value?.id !== uid) return
     statsError.value = true
   }
 }
 
-// ===== 我的反馈 =====
-const myFeedback = ref<FeedbackRow[]>([])
-async function refreshFeedback() {
-  if (!isSupabaseReady()) return
-  myFeedback.value = await fetchMyFeedback()
-}
-async function withdrawFeedback(id: number) {
-  try {
-    await deleteFeedback(id)
-    myFeedback.value = myFeedback.value.filter((r) => r.id !== id)
-  } catch { /* F11 外：撤回失败静默（列表下次打开重拉） */ }
-}
-
 watch(u, (val) => {
+  readViewedCount()
   if (val) {
+    errorMsg.value = ''
+    otpSent.value = false
+    signupConfirmSent.value = false
     refreshStats()
-    refreshFeedback()
   } else {
+    statsSeq++
     stats.value = null
     statsError.value = false
-    myFeedback.value = []
   }
 }, { immediate: true })
-
-try {
-  viewedCount.value = JSON.parse(localStorage.getItem('iceberg-read-items') || '[]').length
-} catch {}
 
 const itemMap = idIndex as Record<string, { t: string; c: string }>
 
 async function doSync() {
   await syncFavoritesWithCloud()
   await refreshStats()
-  try {
-    viewedCount.value = JSON.parse(localStorage.getItem('iceberg-read-items') || '[]').length
-  } catch {}
+  readViewedCount()
 }
 
 function favCategory(): string | null {
@@ -205,8 +233,9 @@ const hl = () => heatLabel()
       <div class="flex gap-4 mt-3.5">
         <button v-if="!editingNick" @click="editNickVal = u.displayName; editingNick = true" class="text-xs text-white-30 bg-transparent border-none cursor-pointer p-0 transition-colors duration-200 hover:text-white-70">{{ t('editNickname') }}</button>
         <button @click="doSync()" class="text-xs text-white-30 bg-transparent border-none cursor-pointer p-0 transition-colors duration-200 hover:text-white-70">{{ t('syncFavoritesBtn') }}</button>
-        <button @click="signOut()" class="text-xs text-white-30 bg-transparent border-none cursor-pointer p-0 transition-colors duration-200 hover:text-white-70">{{ t('signOutBtn') }}</button>
+        <button @click="doSignOut()" :disabled="loading" class="text-xs text-white-30 bg-transparent border-none cursor-pointer p-0 transition-colors duration-200 enabled:hover:text-white-70 disabled:opacity-40 disabled:cursor-not-allowed">{{ t('signOutBtn') }}</button>
       </div>
+      <p v-if="errorMsg" class="text-xs text-danger mt-2.5" role="alert">{{ errorMsg }}</p>
 
       <div v-if="statsError" class="text-xs text-danger mt-3.5 text-center">
         {{ t('statsError') }}
@@ -235,21 +264,6 @@ const hl = () => heatLabel()
       <div v-if="cat()" class="mt-3 text-xs text-white-30 text-center">
         {{ t('favCategory') }} <span class="text-white-60 font-medium">{{ cat() }}</span>
       </div>
-
-      <div class="mt-3.5 pt-3.5 border-t border-white-08">
-        <div class="text-micro font-bold text-white-40 uppercase tracking-[0.08em] mb-2">{{ t('myFeedback') }}</div>
-        <div v-if="!myFeedback.length" class="text-xs text-white-25 text-center py-1">{{ t('feedbackEmpty') }}</div>
-        <div v-else class="space-y-1.5 max-h-40 overflow-y-auto no-scrollbar">
-          <div v-for="fb in myFeedback" :key="fb.id" class="flex items-center gap-2 text-xs">
-            <span class="w-1.5 h-1.5 rounded-full shrink-0"
-              :class="fb.status === 'open' ? 'bg-white-30' : (fb.status === 'rejected' ? 'bg-danger' : 'bg-success')" />
-            <span class="flex-1 min-w-0 truncate text-white-60">{{ fb.note || Object.keys(fb.changes || {}).join('/') || fb.item_id }}</span>
-            <span class="shrink-0 text-white-30">{{ fb.status === 'rejected' ? t('feedbackRejected') : (fb.status === 'open' ? t('feedbackOpen') : (fb.applied ? t('feedbackApplied') : t('feedbackAccepted'))) }}</span>
-            <button v-if="fb.status === 'open'" @click="withdrawFeedback(fb.id)"
-              class="shrink-0 text-white-25 bg-transparent border-none cursor-pointer p-0 transition-colors hover:text-white-70">{{ t('delete') }}</button>
-          </div>
-        </div>
-      </div>
     </template>
 
     <!-- === 未登录 === -->
@@ -259,12 +273,12 @@ const hl = () => heatLabel()
         <button @click="tab = 'register'; reset()" class="flex-1 py-2 text-sm text-center font-medium bg-transparent border-none border-b-2 cursor-pointer -mb-px transition-colors duration-200 hover:text-white-50" :class="tab === 'register' ? 'text-white-85 border-b-white-50' : 'text-white-30 border-b-transparent'">{{ t('register') }}</button>
       </div>
 
-      <template v-if="otpSent">
+      <template v-if="otpSent || signupConfirmSent">
         <div class="mb-4 p-3.5 rounded-md border bg-[color-mix(in_srgb,var(--color-success)_5%,transparent)] border-[color-mix(in_srgb,var(--color-success)_10%,transparent)]">
-          <p class="text-sm text-success m-0 leading-[1.4]">{{ t('emailSent') }} <strong>{{ email }}</strong></p>
+          <p class="text-sm text-success m-0 leading-[1.4]">{{ signupConfirmSent ? t('signupConfirmSent') : t('emailSent') }} <strong>{{ email }}</strong></p>
           <p class="text-xs mt-1 m-0 text-[color-mix(in_srgb,var(--color-success)_60%,transparent)]">{{ t('emailSentSub') }}</p>
         </div>
-        <button @click="otpSent = false" class="text-xs text-white-30 bg-transparent border-none cursor-pointer p-0 transition-colors duration-200 hover:text-white-70">{{ t('backRetry') }}</button>
+        <button @click="reset()" class="text-xs text-white-30 bg-transparent border-none cursor-pointer p-0 transition-colors duration-200 hover:text-white-70">{{ t('backRetry') }}</button>
       </template>
 
       <template v-else>

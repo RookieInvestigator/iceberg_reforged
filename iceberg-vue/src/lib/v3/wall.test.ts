@@ -156,6 +156,7 @@ describe('v3/wall', () => {
     const shapeMap = buildCategoryShapeMap(colors)
     expect(shapeMap.get('cat0')).toBe(0)
     expect(shapeMap.get(`cat${CAT_SHAPE_COUNT}`)).toBe(0)
+    expect(shapeMap.get(`cat${CAT_SHAPE_COUNT - 1}`)).toBe(CAT_SHAPE_COUNT - 1)
 
     const hostNormal = document.createElement('div')
     const normalWall = buildWall(hostNormal, {

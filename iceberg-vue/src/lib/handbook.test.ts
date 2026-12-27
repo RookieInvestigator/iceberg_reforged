@@ -230,18 +230,19 @@ describe('linkifyHandbookTerms 术语互链', () => {
   })
 })
 
-describe('handbook.md 划定标准短版摘要覆盖', () => {
-  it('全部分类与 tag 都具备简明 `> ` 短版且保留完整手册正文', () => {
+describe('handbook.md 划定标准覆盖', () => {
+  it('全部分类与 tag 都有可见释义；短版摘要可选，tooltip 会在无短版时截断介绍', () => {
     const shorts = getShortMap(handbookRaw)
     const criteria = parseSections(handbookRaw).get('划定标准') || {}
     const terms = [...Object.keys(meta.categoryColors), ...Object.values(meta.tagMap)]
 
     for (const term of terms) {
+      expect(criteria[term], `缺少释义: ${term}`).toBeTruthy()
       const short = shorts[term]
-      expect(short, `缺少短版摘要: ${term}`).toBeTruthy()
-      expect(short.length, `短版过长: ${term}`).toBeLessThanOrEqual(55)
-      expect(criteria[term], `缺少完整释义: ${term}`).toBeTruthy()
-      expect(criteria[term]).not.toContain(short)
+      if (short) {
+        expect(short.length, `短版过长: ${term}`).toBeLessThanOrEqual(55)
+        expect(criteria[term]).not.toContain(short)
+      }
     }
   })
 })

@@ -226,6 +226,56 @@ describe('entityExtract · 地名 / 时间 / 名词抽取', () => {
     expect(extractPlatforms('这家纽约酒吧曾经涉黑')).not.toContain('贴吧')
   })
 
+  it('逐条复核修复：年份不误吃年代、距今量不当公元、年号不误伤普通词、别名跨义不误抽', () => {
+    // 「1990年代」不应再额外产出一个「1990年」
+    const t1 = extractTimes('1990年代的传说，另有1933 年与 2005 年（带空格）')
+    expect(t1).toContain('1990年代')
+    expect(t1).not.toContain('1990年')
+    expect(t1).toContain('1933年')
+    expect(t1).toContain('2005年')
+
+    // 距今量不是公元纪年
+    const t2 = extractTimes('距今约1600年的文物，另有1600年')
+    expect(t2).toContain('1600年')
+    const t3 = extractTimes('距今约1600年的文物')
+    expect(t3).not.toContain('1600年')
+
+    // 年号仅纪年语境才认作朝代：「正统道家思想」不算明中叶
+    expect(extractTimes('正统道教思想')).not.toContain('明中叶')
+    const ming = extractTimes('明嘉靖年间抄本')
+    expect(ming).toContain('明中叶')
+    expect(ming).toContain('明代')
+
+    // 西夏文不是西夏时期
+    expect(extractTimes('西夏文文献')).not.toContain('西夏')
+
+    // 跨义别名：通知不是张贴物；影像归并到照片
+    expect(extractNouns('打鸡血', '卫生部下发了《关于“鸡血疗法”的通知》')).not.toContain('张贴物')
+    const photo = extractNouns('故宫红墙', '网络上流传的宫女照片与影像')
+    expect(photo).toContain('照片')
+    expect(photo).not.toContain('影像')
+
+    // 地名：路名/专名里的地名不再误抽；方位词「西南部」不算西南
+    expect(extractPlaces('上海延安中路附近')).not.toContain('延安')
+    expect(extractPlaces('徐家汇太平洋百货')).not.toContain('太平洋')
+    expect(extractPlaces('神农架林区西南部')).not.toContain('西南')
+    expect(extractPlaces('流传于北京')).toContain('北京')
+
+    // 复合噪声词不触发单字动物/概念
+    expect(extractNouns('玄武岩地貌', '')).not.toContain('玄武')
+    expect(extractNouns('黑太阳731', '')).not.toContain('太阳')
+    expect(extractNouns('病毒式营销', '')).not.toContain('病毒')
+    expect(extractNouns('女大学生', '')).not.toContain('大学')
+
+    // 标题拆段与引号专名补回核心词
+    const titleSeg = extractNouns('扶乩・笔仙・壁角姑娘', '古代占卜')
+    expect(titleSeg).toContain('壁角姑娘')
+    const quote = extractNouns('某词条', '作者称其为「1999年保密协议」')
+    expect(quote).toContain('1999年保密协议')
+    // 引号里的句子不当关键词
+    expect(extractNouns('某词条', '她大喊「不要杀我」')).not.toContain('不要杀我')
+  })
+
   it('extractEntryEntities 与实体列表序列化往返一致', () => {
     const ent = extractEntryEntities('双鱼玉佩', '上世纪80年代罗布泊新疆科研事件与克隆假说')
     expect(ent.places).toContain('罗布泊')

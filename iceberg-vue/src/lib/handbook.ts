@@ -1,3 +1,4 @@
+import handbookRaw from '../data/handbook.md?raw'
 import {
   hrefKind,
   normalizeDesc,
@@ -106,6 +107,22 @@ export function getShortMap(rawMd: string): Record<string, string> {
   return shortCache
 }
 
+/**
+ * 术语气泡文案：优先取手册「划定标准」短版，无短版则取完整介绍，统一截断到指定长度；
+ * 都没有时回退名称本身。分类与 tag 胶囊共用（TipBubble 唯一实现）。
+ */
+export function termTip(term: string, maxLen = 46): string {
+  if (!term) return ''
+  const sections = parseSections(handbookRaw)
+  const criteria = sections.get('划定标准') || {}
+  const short = getShortMap(handbookRaw)[term]
+  const full = criteria[term]
+  const raw = short || full || term
+  const clean = stripMdEm(raw).replace(/\s+/g, ' ').replace(/\s*\\\s*/g, ' ').trim()
+  if (!clean) return term
+  return clean.length > maxLen ? clean.slice(0, maxLen - 1).trimEnd() + '…' : clean
+}
+
 export interface HandbookTermTarget {
   name: string
   tab: HandbookTab
@@ -117,6 +134,8 @@ const TERM_ALIASES: Readonly<Record<string, string>> = {
   伪科学: '边缘科学・伪科学',
   都市传说: '都市传说・超自然事件・超常经历',
   边缘理论: '阴谋论・边缘理论',
+  鬼宅: '鬼宅・异常地点',
+  隐匿生物学: '神秘动物学',
 }
 
 const NO_PLAIN_AUTOLINK_TERMS: ReadonlySet<string> = new Set([

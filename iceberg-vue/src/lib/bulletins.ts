@@ -19,8 +19,16 @@ export interface Bulletin {
   /** YYYY-MM-DD */
   date: string
   author: string
+  /** 作者头像路径或外链（可选，仅允许站内 `/` 路径或 http(s) 链接） */
+  avatar?: string
   /** frontmatter 之后的正文（已 trim），当前按纯文本渲染 */
   content: string
+  /** 特殊/重点公告标记（用于条幅与弹窗的高亮视觉） */
+  special?: boolean
+  /** 内部跳转按钮文案（可选） */
+  ctaLabel?: string
+  /** 内部跳转路径（可选，仅允许单斜杠开头的站内相对路径） */
+  ctaTo?: string
 }
 
 export type BulletinParse =
@@ -47,12 +55,17 @@ function stripQuotes(v: string): string {
   return s
 }
 
+function isSafeAvatarUrl(raw: string): boolean {
+  if (raw.startsWith('/') && !raw.startsWith('//')) return true
+  return /^https?:\/\//i.test(raw)
+}
+
 /**
  * 解析单条公告。不合法返回 `{ ok: false, error }` 而不是 null —— 调用方（构建期载入 /
  * 单测）需要知道**为什么**被跳过，静默丢弃会让「公告没显示」无从排查。
  *
  * 规则：必须有 frontmatter；`title` / `date` 必填；`date` 必须是 YYYY-MM-DD；
- * `author` 可选（缺失为空串）；值内允许冒号（按首个冒号切分，其余归值）；
+ * `author` / `avatar` 可选；值内允许冒号（按首个冒号切分，其余归值）；
  * `hidden` 可选（只接受 true / false）—— 为 true 时**保留文件但从站内公告列表隐藏**，
  * 用于下线过时公告而不丢历史（删文件会连带丢掉 git 之外的归档语境）。
  */
@@ -83,10 +96,33 @@ export function parseBulletin(id: string, raw: string): BulletinParse {
     return { ok: false, error: `hidden 只接受 true / false：${fm.hidden}` }
   }
 
+  const specialRaw = (fm.special || '').toLowerCase()
+  if (specialRaw && specialRaw !== 'true' && specialRaw !== 'false') {
+    return { ok: false, error: `special 只接受 true / false：${fm.special}` }
+  }
+
+  const avatarRaw = (fm.avatar || '').trim()
+  if (avatarRaw && !isSafeAvatarUrl(avatarRaw)) {
+    return { ok: false, error: `avatar 需为站内路径或 http(s) 地址：${avatarRaw}` }
+  }
+
+  const ctaToRaw = (fm.ctaTo || '').trim()
+  if (ctaToRaw && (!ctaToRaw.startsWith('/') || ctaToRaw.startsWith('//'))) {
+    return { ok: false, error: `ctaTo 需为站内相对路径：${ctaToRaw}` }
+  }
+
+  const bulletin: Bulletin = { id, title, date, author: fm.author || '', content: m[2].trim() }
+  if (avatarRaw) bulletin.avatar = avatarRaw
+  if (specialRaw === 'true') bulletin.special = true
+  if (ctaToRaw) {
+    bulletin.ctaTo = ctaToRaw
+    if (fm.ctaLabel) bulletin.ctaLabel = fm.ctaLabel.trim()
+  }
+
   return {
     ok: true,
     hidden: hiddenRaw === 'true',
-    bulletin: { id, title, date, author: fm.author || '', content: m[2].trim() },
+    bulletin,
   }
 }
 

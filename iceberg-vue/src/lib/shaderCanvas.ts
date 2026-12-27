@@ -61,6 +61,8 @@ export interface ShaderCanvas {
   setFrozen(frozen: boolean): void
   /** 更新高度图配置 */
   setHeightmap(heightmap: HeightmapOptions | undefined): void
+  /** 动态调整 backing store 分辨率缩放系数（如高画质/性能档切换） */
+  setResolutionScale(scale: number): void
   /** 暂停渲染循环（keep-alive 失活时调用，节省 GPU/CPU） */
   pause(): void
   /** 恢复渲染循环 */
@@ -221,7 +223,7 @@ function updateHeightmapTexture(
 
 export function createShaderCanvas(container: HTMLElement, options: ShaderCanvasOptions): ShaderCanvas {
   const { fragmentShader, uniforms = {}, heightmap: initialHeightmap } = options
-  const resolutionScale = Math.max(0.1, Math.min(options.resolutionScale ?? 1, 1))
+  let resolutionScale = Math.max(0.1, Math.min(options.resolutionScale ?? 1, 1))
   let minFrameTime = options.fps && options.fps > 0 ? 1000 / options.fps : 0
 
   const canvas = document.createElement('canvas')
@@ -273,18 +275,33 @@ export function createShaderCanvas(container: HTMLElement, options: ShaderCanvas
     return locations.get(name) ?? null
   }
 
+  function linearToOklabArr(r: number, g: number, b: number): [number, number, number] {
+    const l = Math.cbrt(Math.max(0, 0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b))
+    const m = Math.cbrt(Math.max(0, 0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b))
+    const s = Math.cbrt(Math.max(0, 0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b))
+    return [
+      0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s,
+      1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s,
+      0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s,
+    ]
+  }
+
   function setColorArray(values: string[]) {
     const colors = values.slice(0, 8)
     gl.uniform1i(getLocation('u_colors_length'), colors.length)
     for (let index = 0; index < colors.length; index++) {
       const [sr, sg, sb] = hexToRgb(colors[index])
-      gl.uniform4f(
-        getLocation(`u_colors[${index}]`),
-        Math.pow(sr, 2.2),
-        Math.pow(sg, 2.2),
-        Math.pow(sb, 2.2),
-        1,
-      )
+      const lr = Math.pow(sr, 2.2)
+      const lg = Math.pow(sg, 2.2)
+      const lb = Math.pow(sb, 2.2)
+      gl.uniform4f(getLocation(`u_colors[${index}]`), lr, lg, lb, 1)
+      const labLoc = getLocation(`u_colors_lab[${index}]`)
+      const lchLoc = getLocation(`u_colors_lch[${index}]`)
+      if (labLoc || lchLoc) {
+        const [L, a, b] = linearToOklabArr(lr, lg, lb)
+        if (labLoc) gl.uniform3f(labLoc, L, a, b)
+        if (lchLoc) gl.uniform3f(lchLoc, L, Math.hypot(a, b), Math.atan2(b, a))
+      }
     }
   }
 
@@ -485,6 +502,13 @@ export function createShaderCanvas(container: HTMLElement, options: ShaderCanvas
     setHeightmap(heightmap) {
       heightmapRef = heightmap
       needsStaticDraw = true
+      if (frozen) scheduleIfNeeded()
+    },
+    setResolutionScale(nextScale) {
+      const clamped = Math.max(0.1, Math.min(nextScale || 1, 1))
+      if (Math.abs(clamped - resolutionScale) < 0.005) return
+      resolutionScale = clamped
+      applyResize()
       if (frozen) scheduleIfNeeded()
     },
     pause() { pauseLoop() },

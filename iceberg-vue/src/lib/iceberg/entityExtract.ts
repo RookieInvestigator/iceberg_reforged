@@ -210,11 +210,35 @@ export function extractPlaces(text: string): string[] {
   // 先遮罩非地理专名复合词，并在长地名命中后把对应区间置空，防止子串误判
   let scanText = text.replace(NON_GEO_COMPOUND_RE, (m) => ' '.repeat(m.length))
 
+  // 路名 / 机构名 / 年号 / 固定熟语里包含的地名，不是这个地名本身：
+  //   「南京路」「延安中路」「鄱阳湖路」「太平洋百货」「长江实业」「太平洋女性网」
+  //   「绍兴十二年」「不可开封」「世界大同」「大理冰期」「凤凰山」「昆明池」
+  // 统一在扫描前抹掉，避免「路名→城市」「公司名→地名」这类子串误抽。
+  const NON_PLACE_PATTERNS = [
+    /(?:太平洋百货|太平洋女性网|长江实业|太平洋金融学院|纽约时报|法医学杂志)/g,
+    /绍兴\d{1,3}年/g,
+    /不可开封|世界大同|大理冰期/g,
+  ]
+  for (const re of NON_PLACE_PATTERNS) scanText = scanText.replace(re, (m) => ' '.repeat(m.length))
+  // 方位区划词后接「部 / 边 / 角 / 侧 / 端 / 方」时是方位描述（西南部、东侧…），不是地名
+  scanText = scanText.replace(/(东北|西南|西北|东南|华南|华北|华东|华中|江南|岭南|关中|湘西|川西|川东|鄂西|巴蜀|闽南|潮汕)(?=[部边角侧端方])/g, (m) => ' '.repeat(m.length))
+  // 路名里的地名不算地名：「南京路」里的南京不是这个城市；但「上海南京路」里的上海仍要保留。
+  // 逐个地名命中时检查其后是否紧跟路名后缀（含「延安中路」这类中间带方位字的写法）。
+  const ROAD_AFTER_RE = /^(?:[东西南北中上下]|外)?(?:路|街|大道|巷|弄|胡同)/
   for (const place of KNOWN_PLACES) {
-    if (scanText.includes(place)) {
+    let from = 0
+    for (;;) {
+      const at = scanText.indexOf(place, from)
+      if (at < 0) break
+      const after = scanText.slice(at + place.length, at + place.length + 4)
+      if (ROAD_AFTER_RE.test(after)) {
+        from = at + place.length
+        continue
+      }
       add(place)
-      scanText = scanText.split(place).join(' '.repeat(place.length))
+      from = at + place.length
     }
+    if (scanText.includes(place)) scanText = scanText.split(place).join(' '.repeat(place.length))
   }
 
   PLACE_CONTEXT_RE.lastIndex = 0
@@ -281,19 +305,22 @@ const FINE_ERA_PATTERNS: ReadonlyArray<readonly [RegExp, string]> = [
   [/盛唐/g, '盛唐'],
   [/中唐/g, '中唐'],
   [/晚唐|唐末/g, '晚唐'],
-  [/唐朝|唐代|大唐/g, '唐代'],
+  [/唐朝|唐代/g, '唐代'],
   [/五代十国|五代时期/g, '五代十国'],
   [/北宋/g, '北宋'],
   [/南宋/g, '南宋'],
   [/宋朝|宋代|两宋/g, '宋代'],
   [/辽代|辽朝/g, '辽代'],
   [/金代|金朝/g, '金代'],
-  [/西夏(?:王朝|时期|文字|文)?/g, '西夏'],
+  [/西夏(?:王朝|时期|国)?(?!文|语|字|文献)/g, '西夏'],
   [/元朝|元代/g, '元代'],
   // 明朝年号：按时期归入明初/明中叶/明末，统一保留「明代」为父期
+  // 「正统 / 景泰 / 天顺 / 天启」本身也是普通词（正统思想、天启某作品、绍兴等），
+  // 不能裸匹配，只在紧跟年间/帝/元年等纪年语境时才认作朝代。
   [/明初|明初期|洪武|建文|永乐|洪熙|宣德/g, '明初'],
-  [/正统|景泰|天顺|成化|弘治|正德|嘉靖|隆庆|万历|泰昌|天启/g, '明中叶'],
-  [/明末|晚明|崇祯/g, '明末'],
+  [/(?:正统|景泰|天顺)(?:年间|帝|元年)/g, '明中叶'],
+  [/成化|弘治|正德|嘉靖|隆庆|万历|泰昌/g, '明中叶'],
+  [/明末|晚明|崇祯|明熹宗|天启(?:年间|帝|元年|大爆炸)/g, '明末'],
   [/明朝|明代/g, '明代'],
   // 清朝年号：按时期归入清初/清中叶/清末
   [/清初|清初期|努尔哈赤|皇太极|顺治/g, '清初'],
@@ -373,13 +400,17 @@ export function extractTimes(text: string): string[] {
     found.add(`公元前${m[1]}年`)
   }
 
-  // 2) 公元后精确年份 (1000-2029年)
-  for (const m of text.matchAll(/(?<![0-9前])(1[0-9]{3}|20[0-2][0-9])年/g)) {
+  // 2) 公元后精确年份 (1000-2029年)。
+  //    必须排除「1990年代」这类年代写法 —— 否则每个「X0年代」都会多出一个伪造的「X0年」；
+  //    也必须排除「距今约1600年」这类距今量 —— 否则会把文物年代误判成公元 1600 年。
+  const noAge = text.replace(/距今[约大]?约?\s*[0-9一二三四五六七八九十百千万]+\s*(?:多|余)?年/g, ' ')
+  // 允许「1933 年」「2005 年」这类数字与「年」之间带空格的写法（语料里常见）
+  for (const m of noAge.matchAll(/(?<![0-9前])(1[0-9]{3}|20[0-2][0-9])\s*年(?!代)/g)) {
     found.add(`${m[1]}年`)
   }
 
   // 3) 细粒度世纪分段（20世纪初 / 20世纪中叶 / 19世纪末）+ 整世纪
-  for (const m of text.matchAll(/(1[4-9]|2[01])世纪(初|初期|中叶|中期|末|末期|下半叶|上半叶)?/g)) {
+  for (const m of text.matchAll(/(1[4-9]|2[01])\s*世纪\s*(初|初期|中叶|中期|末|末期|下半叶|上半叶)?/g)) {
     const cent = `${m[1]}世纪`
     const mod = m[2]
     if (mod === '初' || mod === '初期' || mod === '上半叶') found.add(`${cent}初`)
@@ -389,7 +420,7 @@ export function extractTimes(text: string): string[] {
   }
 
   // 4) 阿拉伯数字年代（支持细分：90年代初/中期/末）
-  for (const m of text.matchAll(/(1[89]\d0|20[0-2]0)年代(初|初期|中期|末|末期)?/g)) {
+  for (const m of text.matchAll(/(1[89]\d0|20[0-2]0)\s*年代\s*(初|初期|中期|末|末期)?/g)) {
     const base = `${m[1]}年代`
     if (m[2] === '初' || m[2] === '初期') found.add(`${base}初`)
     else if (m[2] === '中期') found.add(`${base}中期`)
@@ -513,6 +544,25 @@ const DOMAIN_NOUNS: readonly string[] = [
   '公鸡', '乌鸡', '野鸭', '大鹅', '青蛙', '蟾蜍', '乌龟', '神龟', '蜈蚣', '蝎子', '蝴蝶', '凤凰', '麒麟', '植物', '蘑菇',
   '镜子', '铜镜', '洋娃娃', '人偶', '木偶', '玩偶', '棺材', '棺椁', '棺木', '骨灰盒',
   '手机', '短信', '电话', '电脑', '相机', '月亮', '月球', '明月', '太阳', '礁石', '化石',
+]
+
+/**
+ * 逐条对照（2026-12-19，全量 1508 条）补入的高价值漏抽词：
+ * 只收在多个词条里反复出现、语义明确、不会误伤普通词的专名 / 体裁 / 核心概念。
+ */
+const REVIEW_ADDED_NOUNS: readonly string[] = [
+  // 民俗 / 怪谈核心概念
+  '失魂', '走魂', '叫魂', '人祭', '讨封', '阴婚', '五通神', '送肉粽', '弱郎', '鸡冠蛇', '问米', '筷仙',
+  '借命钱', '七星灯', '祝由术', '符咒', '孟婆汤', '狐仙', '魔神仔', '借尸还魂', '勾魂', '阴差',
+  // 文物 / 考古 / 历史
+  '北京猿人', '周口店', '楚帛书', '素纱襌衣', '马王堆', '曾侯乙墓', '兵马俑', '秦陵', '江口沉银',
+  '剑齿虎', '过山黄', '镇宫兽', '陌刀', '山文甲', '滕王阁', '蝌蚪文', '定陵', '八角星纹', '陶寺遗址', '鹿石',
+  '三星堆', '良渚', '红山文化', '甲骨文', '铭文',
+  // 科技 / 医学 / 网络概念
+  '反熵', '统一场论', '脑机接口', '以太坊', '比特币', '维基解密', '大熊猫', '盗猎', '脑膜炎', '反疫苗',
+  '脑叶切除术', '换花草', '黑电台', '信号劫持', '模拟恐怖', '跳吓', '窒息游戏', '女书', '东巴文',
+  // 体裁 / 媒介概念
+  '克苏鲁', '后室', '曼德拉效应', '失传媒体', '规则怪谈', '视觉小说', '特摄', '怪谈', '都市怪谈',
 ]
 
 const BOOK_STOP = new Set([
@@ -682,7 +732,8 @@ export const NOUN_ALIAS: Readonly<Record<string, string>> = {
   启事: '张贴物',
   告示: '张贴物',
   公告: '张贴物',
-  通知: '张贴物',
+  // 「通知」是通用词（通知文件、正式通知），不是张贴物，不要归一（误抽：打鸡血）。
+  影像: '照片',
   传单: '张贴物',
   布告: '张贴物',
   童谣: '歌谣',
@@ -774,10 +825,12 @@ export function canonicalizeNoun(raw: string): string {
   let s = raw.trim()
   // 沿 alias 链归一到底（如 木乃伊→干尸→尸体），带环保护
   const seen = new Set<string>()
-  while (NOUN_ALIAS[s] && !seen.has(s)) {
+  for (;;) {
+    if (seen.has(s)) break
     seen.add(s)
-    const next = NOUN_ALIAS[s]!
-    if (next === s) break
+    // 拉丁写法大小写不敏感：Meme / MEME / meme 都归「模因」（别名表里只有小写与大写两份）
+    const next = NOUN_ALIAS[s] ?? (/[A-Za-z]/.test(s) ? NOUN_ALIAS[s.toLowerCase()] ?? NOUN_ALIAS[s.toUpperCase()] : undefined)
+    if (!next || next === s) break
     s = next
   }
   return s
@@ -787,12 +840,36 @@ const ALLOWED_SINGLE_NOUNS = new Set([
   '虎', '猫', '狗', '蛇', '鱼', '龙', '狼', '狐', '熊', '鹿', '龟', '猴', '鼠', '猪', '牛', '马', '羊', '鸡', '鲸',
 ])
 
+/** 标题拆段后不作为关键词的泛类占位词（太泛，无区分度） */
+const TITLE_SEG_STOP = new Set([
+  '传说', '传说生物', '民间传说', '都市传说', '民俗', '习俗', '事件', '案件', '故事', '母题', '典故',
+  '未解之谜', '谜团', '悬念', '档案', '列表', '合集', '系列', '简介', '杂谈', '现象', '传闻',
+  '历史', '文化', '传说人物', '人物', '作品', '相关传说', '相关传闻', '及其他', '等等',
+])
+
+/**
+ * 名词抽取的语境遮罩：把「长得像关键词、实际是另一个词的一部分」的片段抹掉。
+ * 例：太阳穴≠太阳、玄武岩≠玄武、黑太阳≠太阳、清明梦≠清明节、病毒式营销≠病毒、
+ *     女大学生≠大学、凤凰山/青龙山≠凤凰/龙、无线电视≠无线电。
+ */
+const NOUN_NOISE_COMPOUND_RE =
+  /病毒式营销|玄武岩|黑太阳|太阳穴|清明梦|无线电视|无线电台|人造太阳|女大学生|大学生|中小学生|食人菌|凤凰山|青龙山|青龙石|白虎山|猫头鹰|鸡冠蛇|飞蜈蚣|美女蛇|眼镜蛇|响尾蛇/g
+
+function maskNounNoise(text: string): string {
+  // 《书名/作品》整段遮罩：书名本身已由专门规则抽取，书名号内部的字不应再触发普通词
+  // （《肢体雪人》≠雪人、《妹妹背着洋娃娃》≠人偶、《当代伊卡洛斯》≠当代）。
+  return text
+    .replace(/《[^《》\n]{1,30}》/g, (m) => ' '.repeat(m.length))
+    .replace(NOUN_NOISE_COMPOUND_RE, (m) => ' '.repeat(m.length))
+}
+
 export function extractNouns(
   title: string,
   desc: string,
   extraCorpusNouns?: ReadonlySet<string>,
 ): string[] {
   const combined = `${title} ${desc}`
+  const masked = maskNounNoise(combined)
   const found = new Set<string>()
   const add = (w: string) => {
     const clean = canonicalizeNoun(w)
@@ -802,7 +879,7 @@ export function extractNouns(
   }
 
   // 1) 《书名/作品/文献》
-  for (const m of combined.matchAll(/《([^《》\n]{1,18})》/g)) {
+  for (const m of combined.matchAll(/《([^《》\n]{1,30})》/g)) {
     const book = m[1]!.trim()
     if (book.length >= 2 && !BOOK_STOP.has(book)) found.add(`《${book}》`)
   }
@@ -817,8 +894,8 @@ export function extractNouns(
   for (const term of DOMAIN_NOUNS) {
     // 含拉丁字母的词条（meme 等）大小写不敏感匹配；中文词条保持原样
     const hit = /[A-Za-z]/.test(term)
-      ? combined.toLowerCase().includes(term.toLowerCase())
-      : combined.includes(term)
+      ? masked.toLowerCase().includes(term.toLowerCase())
+      : masked.includes(term)
     if (hit) {
       if (term === '东北虎' || term === '蓝虎' || term === '剑齿虎' || term === '白虎') {
         found.add('虎')
@@ -828,26 +905,67 @@ export function extractNouns(
     }
   }
 
+  // 3b) 逐条对照补入的高价值漏抽词（全量 1508 条复核得出，见 REVIEW_ADDED_NOUNS）
+  for (const term of REVIEW_ADDED_NOUNS) {
+    if (masked.includes(term)) add(term)
+  }
+
   // 4) 高精度动物单字与民俗复合意象（遮罩地名/人名/无关词中的单字误伤）
-  const tigerClean = combined.replace(/马虎|壁虎|大蝎虎|爬山虎|虎丘|虎台中学|道虎沟|虎井|虎口五点|虎门|老虎机/g, ' ')
+  const tigerClean = masked
   if (
     /(?:猛虎|猎虎|杀虎|人虎|于菟|於菟|虎头|虎纹|虎图腾|虎媪|虎姑婆|老虎|华南虎|东北虎|蓝虎|剑齿虎)/.test(tigerClean) ||
     /(?:^|[^一-龥])虎(?:[^一-龥]|$)/.test(tigerClean)
   ) {
     add('虎')
   }
-  if (/因猫|老猫|野猫|猫脸|猫叫|黑猫|招财猫|猫妖|金猫/.test(combined)) add('猫')
-  if (/青龙|黄龙|蛟龙|神龙|真龙|恶龙|屠龙|龙身|龙王|龙神|化龙|火龙/.test(combined)) add('龙')
-  if (/食人猪|野猪|猪叫石|猪头风/.test(combined)) add('猪')
-  if (/狼外婆|野狼|恶狼|狼人|灰狼/.test(combined)) add('狼')
-  if (/人蛇|白蛇|青蛇|蛇精|毒蛇|大蛇|巨蟒|蟒蛇/.test(combined)) add('蛇')
-  if (/公交(?!卡)/.test(combined)) add('公交车')
+  if (/因猫|老猫|野猫|猫脸|猫叫|黑猫|招财猫|猫妖|金猫/.test(masked)) add('猫')
+  if (/青龙|黄龙|蛟龙|神龙|真龙|恶龙|屠龙|龙身|龙王|龙神|化龙|火龙/.test(masked)) add('龙')
+  if (/食人猪|野猪|猪叫石|猪头风/.test(masked)) add('猪')
+  if (/狼外婆|野狼|恶狼|狼人|灰狼/.test(masked)) add('狼')
+  if (/人蛇|白蛇|青蛇|蛇精|毒蛇|大蛇|巨蟒|蟒蛇/.test(masked)) add('蛇')
+  if (/公交(?!卡)/.test(masked)) add('公交车')
+
+  // 4b) 标题本身就是这张词条最凝练的关键词：按「・」等分隔符拆段后逐段入名词。
+  //     这是「泛词占位、专名漏抽」的通用解 —— 72% 的词条标题含多段（如「扶乩・笔仙・壁角姑娘」）。
+  //     限定 2–16 字，去掉书名号/引号/括号，避免把句子片段当关键词。
+  const TITLE_SPLIT_RE = /\s*[・·／\/｜|]\s*/
+  const titleSegs = (title || '')
+    .replace(/（[^（）]*）|\([^()]*\)/g, ' ')
+    .split(TITLE_SPLIT_RE)
+  // 只在多段标题（「扶乩・笔仙・壁角姑娘」这类并列词条）时拆段入词；
+  // 单段标题就是词条自身，不把整句标题当关键词（需要时由 DOMAIN_NOUNS/复核词表覆盖）。
+  if (titleSegs.length > 1) {
+    const TITLE_STOP_RE = /[的了着过吗呢吧啊呀哦嗯么我你他她它谁是有]/
+    for (const rawSeg of titleSegs) {
+      const seg = rawSeg.replace(/[《》「」『』【】\[\]]/g, '').trim()
+      if (seg.length < 2 || seg.length > 12) continue
+      if (/^[\d\s.\-–]+$/.test(seg)) continue
+      if (TITLE_SEG_STOP.has(seg)) continue
+      if (TITLE_STOP_RE.test(seg)) continue
+      add(seg)
+    }
+  }
+
+  // 4c) 引号内的专名/术语（「1999年保密协议」「圣像巡游」…）：「…」/『…』在词条里
+  //     往往就是作者给出的正式名称；只收 2–12 字、不含标点句读的短串。
+  //     并且必须是「像专名」：不含虚词/代词/助词（的、了、是、我、他、吗、吧…），
+  //     否则引号里的一句大白话（「不要杀我」「孩子不够了」）会被当关键词。
+  const QUOTE_RE = /[「『]([^「」『』\n]{2,12})[」』]/g
+  const QUOTE_STOP_RE = /[的了着过吗呢吧啊呀哦嗯么不在有和与及或而但还就也都把被让给这那哪谁我你他她它你们我们他们]/
+  for (const m of masked.matchAll(QUOTE_RE)) {
+    const q = m[1]!.replace(/[《》]/g, '').trim()
+    if (q.length < 2 || q.length > 12) continue
+    if (/[，。；：！？、,.!?;:…—\/]/.test(q)) continue
+    if (QUOTE_STOP_RE.test(q)) continue
+    if (TITLE_SEG_STOP.has(q)) continue
+    add(q)
+  }
 
   // 5) 语料发现的额外高价值名词（可选传入，并经同义词表归并）
   if (extraCorpusNouns && extraCorpusNouns.size > 0) {
     for (const w of extraCorpusNouns) {
       if (found.size >= 16) break
-      if (combined.includes(w)) add(w)
+      if (masked.includes(w)) add(w)
     }
   }
 

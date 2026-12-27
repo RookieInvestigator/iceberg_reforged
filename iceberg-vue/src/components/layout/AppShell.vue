@@ -12,6 +12,7 @@ import {
   readBulletinState,
   shouldShowBanner,
 } from '../../lib/bulletins'
+import { translate as t } from '../../lib/useI18n'
 import '../../lib/motion'
 
 // 首帧加载页（#app-shield）生命周期。
@@ -19,8 +20,8 @@ import '../../lib/motion'
 //   - 路由 path 变化：beforeEach 露出遮罩，afterEach 设置 2500ms 兜底；
 //   - App.vue 的 transition after-enter 派发 `route-ready` 后淡出（新页面已进入）；
 //   - 页面挂载后的 `vue-ready` 事件作为首帧二次确认（幂等，重复触发无害）。
-const SHIELD_FALLBACK_DELAY = 2500
-const SHIELD_FADE_OUT_DELAY = 140
+const SHIELD_FALLBACK_DELAY = 4800
+const SHIELD_FADE_OUT_DELAY = 160
 // 路由切换不立刻盖遮罩，而是等这么久还没就绪才盖。
 // 站内一跳（分类胶囊 → 另一个分类）实测 465ms 内就 after-enter 了：没有这道延迟的话，
 // 遮罩会在 beforeEach 就开始淡入，等它亮到 84% 时新页面已经画好 —— 于是「内容已就绪 →
@@ -31,6 +32,10 @@ const SHIELD_SHOW_DELAY = 600
 let shieldShowTimer = 0
 let shieldHideTimer = 0
 let shieldHidden = false
+let shieldHoldActive = false
+let windowFullyLoaded = typeof document !== 'undefined' && document.readyState === 'complete'
+let routeEntered = false
+let vueReadySeen = false
 
 // ── 公告 ──────────────────────────────────────────────────────
 // 两条可见路径，判定与状态全在 lib/bulletins.ts：
@@ -48,14 +53,15 @@ const bulletinState = readBulletinState()
 const bannerBulletin = ref(shouldShowBanner(bulletins, bulletinState) ? bulletins[0] : null)
 const showBulletin = ref(false)
 
-// 条幅高度 → CSS 变量 --bulletin-offset（供 bg.css 的静态背景层向上顶出，消除顶端硬边）。
+// 公告条已是 fixed 浮层，不占文档流；--bulletin-offset 仅用于让 sticky 命令栏/顶部控件避让浮层。
 // 不写死 58px：移动端断点、env(safe-area-inset-top) 都会改变高度，实测最稳。
 const bannerEl = ref<HTMLElement | null>(null)
-// banner 高度随断点/安全区变化：useResizeObserver 跟随组件生命周期，不用手动 disconnect
 
 function syncBulletinOffset() {
   const root = document.documentElement
-  const h = bannerEl.value?.offsetHeight || 0
+  // 公告条内部为 fixed，父容器高度为 0，须量实际浮层元素
+  const el = bannerEl.value?.firstElementChild as HTMLElement | null
+  const h = el?.offsetHeight || 0
   if (h > 0) root.style.setProperty('--bulletin-offset', `${h}px`)
   else root.style.removeProperty('--bulletin-offset')
 }
@@ -89,9 +95,15 @@ function getShield(): HTMLElement | null {
   return document.getElementById('app-shield')
 }
 
+function setShieldStatus(text: string) {
+  const el = document.getElementById('app-shield-status')
+  if (el && text) el.textContent = text
+}
+
 function commitHide() {
   if (shieldHidden) return
   shieldHidden = true
+  shieldHoldActive = false
   const el = getShield()
   el?.classList.add('hidden')
   el?.classList.remove('is-nav-active')
@@ -110,40 +122,87 @@ function hideShield(delay = 0) {
   armShieldHide(delay)
 }
 
-function showShield() {
+function maybeReleaseShield(force = false) {
+  if (shieldHidden) return
+  if (shieldHoldActive && !force) return
+  if (!force && !windowFullyLoaded && !vueReadySeen) return
+  if (!vueReadySeen && !routeEntered) return
+  hideShield(SHIELD_FADE_OUT_DELAY)
+}
+
+function showShield(immediate = false) {
   // 取消上一次尚未触发的淡出定时器：快速连续切换路由时以最新一次渲染完成为准
   window.clearTimeout(shieldHideTimer)
   window.clearTimeout(shieldShowTimer)
-  if (!shieldHidden) return
-  // 延迟显示：慢加载才有遮罩，快跳转连一帧都不闪
-  shieldShowTimer = window.setTimeout(() => {
-    // 定时器到点时可能已经就绪（hideShield 会把这个定时器清掉，这里再兜一层）
-    if (!shieldHidden) return
+  const apply = () => {
     shieldHidden = false
     const el = getShield()
     el?.classList.remove('hidden')
     el?.classList.add('is-nav-active')
+  }
+  if (immediate) {
+    apply()
+    return
+  }
+  if (!shieldHidden) return
+  // 延迟显示：慢加载才有遮罩，快跳转连一帧都不闪
+  shieldShowTimer = window.setTimeout(() => {
+    if (!shieldHidden) return
+    apply()
   }, SHIELD_SHOW_DELAY)
 }
 
 function onVueReady() {
-  hideShield(SHIELD_FADE_OUT_DELAY)
+  vueReadySeen = true
+  shieldHoldActive = false
+  maybeReleaseShield()
 }
 
 // 路由切换时由 App.vue 的 transition after-enter 派发，确保新页面已经进入后再隐藏遮罩
 function onRouteReady() {
-  hideShield(SHIELD_FADE_OUT_DELAY)
+  routeEntered = true
+  if (shieldHoldActive) return
+  maybeReleaseShield()
+}
+
+function onShieldHold(e: Event) {
+  const detail = (e as CustomEvent).detail as { label?: string } | undefined
+  shieldHoldActive = true
+  if (detail?.label) setShieldStatus(detail.label)
+  showShield(true)
+  // 兜底保护：即便某些异步资源异常，也绝不永久卡在加载页
+  armShieldHide(SHIELD_FALLBACK_DELAY)
+}
+
+function onShieldStatus(e: Event) {
+  const detail = (e as CustomEvent).detail as { label?: string } | undefined
+  if (detail?.label) setShieldStatus(detail.label)
+}
+
+function onWindowLoad() {
+  windowFullyLoaded = true
+  maybeReleaseShield()
 }
 
 function onPageshow(event: PageTransitionEvent) {
   // bfcache 恢复：页面已有完整快照，直接淡出遮罩
-  if (event.persisted) hideShield(SHIELD_FADE_OUT_DELAY)
+  if (event.persisted) {
+    windowFullyLoaded = true
+    shieldHoldActive = false
+    hideShield(SHIELD_FADE_OUT_DELAY)
+  }
 }
 
 // 只记录 path：query/hash 变化（如 ?item= / #id 打开词条）不触发加载页
 let lastPath = ''
 router.beforeEach((to) => {
-  if (lastPath && to.path !== lastPath) showShield()
+  if (lastPath && to.path !== lastPath) {
+    routeEntered = false
+    vueReadySeen = false
+    shieldHoldActive = false
+    setShieldStatus(t('v4BootLoadingArchive'))
+    showShield(false)
+  }
   lastPath = to.path
   return true
 })
@@ -151,33 +210,41 @@ router.beforeEach((to) => {
 router.afterEach(() => {
   // 路由确认后不立即隐藏：等 App.vue 的 transition after-enter 派发 route-ready；
   // 这里先排兜底，避免异常情况下遮罩永久显示。
-  // 必须用 armShieldHide 而不是 hideShield —— 后者会取消还没到点的「盖上」，
-  // 于是慢页面永远等不到遮罩（afterEach 紧跟在 beforeEach 之后触发）。
   armShieldHide(SHIELD_FALLBACK_DELAY)
 })
 
 onMounted(() => {
   window.scrollTo(0, 0)
   if ('scrollRestoration' in window.history) window.history.scrollRestoration = 'manual'
+  windowFullyLoaded = document.readyState === 'complete'
   const shield = getShield()
-  if (shield?.classList.contains('hidden')) {
-    shieldHidden = true
-    shield.classList.remove('is-nav-active')
-    scheduleBulletinPopup()
+  if (shield && !shield.classList.contains('hidden')) {
+    shield.classList.add('is-nav-active')
+    if (vueReadySeen || routeEntered) maybeReleaseShield(true)
+    else armShieldHide(SHIELD_FALLBACK_DELAY)
   } else {
-    hideShield(SHIELD_FALLBACK_DELAY)
+    shieldHidden = true
+    scheduleBulletinPopup()
+  }
+  if (!windowFullyLoaded) {
+    window.addEventListener('load', onWindowLoad, { once: true })
   }
   document.addEventListener('vue-ready', onVueReady)
   document.addEventListener('route-ready', onRouteReady)
+  document.addEventListener('shield-hold', onShieldHold)
+  document.addEventListener('shield-status', onShieldStatus)
   window.addEventListener('pageshow', onPageshow)
 
   syncBulletinOffset()
-  useResizeObserver(bannerEl, syncBulletinOffset)
+  useResizeObserver(() => bannerEl.value?.firstElementChild as HTMLElement | null, syncBulletinOffset)
 })
 
 onUnmounted(() => {
+  window.removeEventListener('load', onWindowLoad)
   document.removeEventListener('vue-ready', onVueReady)
   document.removeEventListener('route-ready', onRouteReady)
+  document.removeEventListener('shield-hold', onShieldHold)
+  document.removeEventListener('shield-status', onShieldStatus)
   window.removeEventListener('pageshow', onPageshow)
   window.clearTimeout(shieldShowTimer)
   window.clearTimeout(shieldHideTimer)
@@ -187,8 +254,8 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <!-- 顶部公告条：全站可见（含所有路由），关闭状态按公告 id 记忆。
-       外层 div 只为量高度（--bulletin-offset），组件根元素不接受模板 ref -->
+  <!-- 顶部公告浮层：全站可见（含所有路由），不占文档流，关闭状态按公告 id 记忆。
+       外层 div 只为量浮层高度（--bulletin-offset），组件根元素不接受模板 ref -->
   <div v-if="bannerBulletin && !immersive && !devTool" ref="bannerEl" class="bulletin-slot">
     <BulletinBanner
       :bulletin="bannerBulletin"
@@ -213,6 +280,6 @@ onUnmounted(() => {
   opacity: 0;
   pointer-events: none;
   visibility: hidden;
-  transition: opacity 0.4s ease-out, visibility 0s linear 0.4s;
+  transition: opacity 0.45s cubic-bezier(0.22, 1, 0.36, 1), visibility 0s linear 0.45s;
 }
 </style>

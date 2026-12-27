@@ -63,6 +63,18 @@ function requestClose() {
   closeTimer = window.setTimeout(finishClose, CLOSE_FALLBACK_MS)
 }
 
+let overlayPressFromSelf = false
+function onOverlayPointerDown(e: PointerEvent) {
+  overlayPressFromSelf = e.target === e.currentTarget
+}
+function onOverlayClick(e: MouseEvent) {
+  const fromSelf = overlayPressFromSelf
+  overlayPressFromSelf = false
+  if (fromSelf && e.target === e.currentTarget) {
+    requestClose()
+  }
+}
+
 // P1-7：dialog 语义 + 焦点管理（打开时移入面板、Tab 循环、关闭后还原到触发元素）
 const panelRef = ref<HTMLElement | null>(null)
 const titleId = `modal-title-${useId()}`
@@ -135,7 +147,7 @@ onUnmounted(() => {
         原先 v-if 在父组件（弹窗内容随 modalItem 整体销毁），一 emit('close')
         整个组件就被销毁，Transition 根本来不及播 leave —— 打开有淡入、关闭硬消失。 -->
     <Transition name="fade-up" appear @after-leave="finishClose">
-      <div v-if="shown" class="modal-overlay" @click.self="requestClose" @touchmove.self.prevent>
+      <div v-if="shown" class="modal-overlay" @pointerdown.capture="onOverlayPointerDown" @click.self="onOverlayClick" @touchmove.self.prevent>
         <div ref="panelRef" :class="['modal-panel no-scrollbar', `modal-${size}`, { 'surface-light': surface === 'light' }]" role="dialog" aria-modal="true" :aria-labelledby="titleId" tabindex="-1" @click.stop>
           
           <div class="modal-header">

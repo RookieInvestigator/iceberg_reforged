@@ -1,9 +1,78 @@
 # 更新日志
 
-每个版本一条：**版本号 — 日期 — 变更要点**。日期以 git 提交为准，版本号沿用历史编号，
-早期未编号的发布按时间顺序补号。只记读者关心的结论，实现细节见提交历史。
+每个版本一条：**版本号 — 日期 — 变更要点**。日期以 git 提交或当日工作为准，
+版本号沿用历史编号。只记读者关心的结论，实现细节见提交历史。
 
-## 未发布 — 词条弹窗卡顿修复
+## v7.0.0 — 2026-12-27 — 16 分类体系 · V4 海报 ASCII 开场 · 数据同步至 1531 条
+
+### 分类体系重构（上游 API 同步）
+
+- 15 分类扩展为 **16 分类**：原「都市传说・超自然事件・超常经历」拆分为
+  **都市传说**（可脱离具体时空复述的故事母题，如猫脸老太太）与
+  **超自然事件・超常目击**（有具体时地/人物/目击记录的异象，如黄延秋）。
+- 保留并提纯「神秘内容・物件・现象」；其余分类同步改名：
+  `历史疑案・假说`→`历史疑案・考据`、`边缘科学・伪科学`→`伪科学・另类科学`、
+  `阴谋论・边缘理论`→`阴谋论・另类叙事`。
+- 上游配色全面更新为色轮均匀铺开的 16 色（都市传说 `#FFFFFF`、
+  超自然事件・超常目击 `#E879F9`、神秘内容 `#BDBDBD` 等）。
+- 本地 `categorySlug.ts` 同步新分类并保留旧 slug 兼容映射；色盲几何形状
+  `CAT_SHAPE_COUNT` 15→16，补第 16 个形状（对角 X，`cm-15`），
+  V3/V4 CSS 与 V4 图标图集同步。
+- 标签 `警世・寓言`→`警示・道德寓言`，手册同步。
+
+### V4 开场与体验
+
+- **V4 开场动画改为海报 + ASCII 块字符渲染**：移除 3D 雕塑，采用
+  `v4-intro-poster.webp` 海报、`V4AsciiBackdrop` / `asciiEffect.ts` WebGL2
+  块字符管线、天空遮罩与旋转印章；支持任意时刻点击/滚轮无缝退场、
+  深链与筛选参数自动跳过、每次访问记忆（sessionStorage）与「始终播放」开关。
+- 搜索命令栏：匹配词高亮、循环方向键、prewarm 预热、Ctrl+F/⌘F 提示、
+  55ms 防抖；V4 背景随滚动深度呈现远景/云层/晨光视差。
+- V3 与 V4 顶栏/页脚互加 `/v4` 入口；首页新增 V4 快捷入口与暗曜石玻璃视觉升级。
+- V4 演出定位 / 声呐锁定：`itemCenters` 叠加词条随机错落偏移 `dx/dy`，
+  与着色器实际绘制位置一致；漂浮开关变化时刷新缓存。
+- V4 滚动跟手：scroll 事件同步更新画布位移（去掉 rAF 一帧滞后），
+  并保留亚像素精度（去掉 `Math.round`），Edge 上不再黏滞。
+
+### 公告与加载页
+
+- 公告条改为**全站 fixed 浮层**，不占文档流；`--bulletin-offset` 仅用于
+  sticky 命令栏/顶部控件避让，消除首页黑条。
+- 首帧加载页改为纯黑底 + 站点图标 + 细进度条 + 状态文字；
+  `AppShell` 支持 `maybeReleaseShield(force)` 与 `vue-ready` 派发，
+  避免慢加载遮罩滞留。
+
+### 功能与反馈
+
+- 反馈登录分流：站点反馈（`__site__`）纯匿名（每日 3 条 + 60 秒冷却）；
+  词条纠错需登录并绑定 `user_id`，SQL 触发器与 RLS 策略同步。
+- 匿名反馈与认证改进合并：站点级匿名反馈、认证 epoch 防过期会话复活、
+  `TOKEN_REFRESHED` 不重复同步收藏。
+- 移除专题页（`/features` 路由、维护页视图、占位数据与相关 i18n 键）。
+- 手册页新增滚动进度条、返回顶部与 reduced-motion 适配；
+  液态着色器 CPU 端预计算 OKLab/LCh 色板、去冗余三角函数；
+  首页粒子引擎优化与 `NAV_HOT_ZONE` 96→168。
+
+### 数据
+
+- 多轮 API 同步至 **1531 条**（1508 → 1516 → 1518 → 1530 → 1531），
+  16 分类 / 73 标签，ID 锚点保持不变（F30）。
+- 删除 `related.csv` 中指向已下线词条的孤儿关联；同步 `categories.csv` 旧分类名。
+- 每轮重建 `entities.csv`、字体子集（`corpus.sha256` 更新）与
+  `handbook-examples.json`（89 术语）。
+
+### 本地修复保留
+
+- V3 搜索输入框本地即时 `inputText` 修复（按住删除键不再回滚）；
+  `entityExtract.ts` / `entities.csv` 四维实体抽取增强；
+  `entryView.ts` / `keys.ts` / `entryView.test.ts` / `engine.ts` 触屏防误触修复。
+
+## v6.3.0 — 2026-12-13 — API 同步至 1508 条 · SEO 收录修复 · 首页结构化正文
+
+- API 同步至 **1508 条**（+3 / -3），15 分类 / 71 标签；ID 锚点保持不变（F30）。
+- 首页结构化正文与 SEO 收录修复；移除首页 Dataset 结构化数据标记。
+
+## v6.2.3 — 2026-12-08 — 词条弹窗卡顿修复
 
 - **开/关词条弹窗卡顿**：Chrome performance 录制里，`UpdateLayoutTree` 的调用栈精确指向
   `V3EntryDialog.vue` 的 `onBodyScroll`——它在 scroll 回调里同步读
@@ -13,7 +82,7 @@
   实测（CDP 计数器中位数）：关闭 `layoutMs` 0.4ms、`TaskDuration` 50.7ms；
   打开 `layoutMs` 1.5ms。
 
-## 未发布 — 标点修复 · CSP / manifest 修复 · 副表更新
+## v6.2.2 — 2026-12-08 — 标点修复 · CSP / manifest 修复 · 副表更新
 
 ### 修复
 
@@ -37,7 +106,7 @@
 - 副表两批更新：12 条词条正文 / 标题 / 标签、13 条署名、7 条参考链接；
   字体子集随语料变化重跑。
 
-## 未发布 — 暂时关闭 3D 冰山与专题
+## v6.2.1 — 2026-12-08 — 暂时关闭 3D 冰山与专题
 
 - **`/3d` 与 `/features` 改为维护页**：路由保留（老书签不 404），页面显示「暂停开放」+
   说明 + 返回冰山图的入口。原 `Iceberg3DView` 与整个 3D 引擎、`FeaturesView` /
@@ -50,7 +119,7 @@
 - 新增 `components/layout/MaintenanceNotice.vue` 共用维护页组件，三语文案
   （`maintenanceBadge` / `maintenance3d` / `maintenanceFeatures` / `maintenanceBackHome`）。
 
-## 未发布 — 3D 冰山重做（去掉潜航）
+## v6.2.0 — 2026-12-08 — 3D 冰山重做（去掉潜航）· API 1503 条
 
 ### 新增
 
@@ -108,6 +177,54 @@
 
 - 新增探针：`scripts/berg-shot.mjs`（WebGL 截图，含 `--eval-file` 把页面内状态带出来）、
   `scripts/berg-ascii.mjs`（把截图转成 ASCII 灰度图 + 像素统计，供无图像输入时看构图）。
+
+## v6.1.1 — 2026-12-04 — 手册与历史上的今天标点规范化
+
+- 这两份数据不走 `normalizeData` 的 `replaceQuotes` 管线（那是 `iceberg.json` 专用），
+  因此弯引号一直没被统一。按站点默认风格（corner）就地规范：
+  - **`on-this-day.csv`**：5 行修正 —— 弯引号 `“”‘’` → 直角引号 `「」『』`。
+  - **`handbook.md`**：12 行修正 —— 弯引号统一为直角引号；正中一句
+    `超出自然法则和科学解释范围的现象或事件;` 的半角分号 → 全角。
+- 明确**不动**的标点（避免误伤）：数字小数点（`0.12` / `9.0级` / `1.5米`）、
+  拉丁缩写点（`J.K.罗琳` / `D.B. Cooper`）、文件扩展名（`Sonic.exe`）、
+  `Wow!` 与 `Wow!信号`（原文感叹语气）、Markdown 链接语法与协议名
+  （`[显示文字](地址)` / `javascript:` / `data:`）、HTML 注释块（写作约定示例）。
+- 结构零变化：CSV 行数 218、列数 6、逗号结构逐行比对无差异；
+  Markdown 标题层级与行尾硬换行（`\`）保留。
+
+## v6.1.0 — 2026-12-04 — SEO 运行时统一层 · 背景游离丝线 · 减弱动效开关
+
+### SEO
+
+- 新增 `src/lib/seo.ts`：把 title / description / canonical / og / twitter / robots
+  的组装与写入收敛为单一入口（`resolveRouteSeo` + `applySeoMeta`），路由 `afterEach`
+  只调这一处；描述统一折叠空白并裁到 150 字。
+- 预渲染同步升级：每页输出互不相同的 og:title / og:description / twitter 卡片，
+  首页与 /category 页补 JSON-LD（CollectionPage + ItemList + Breadcrumb）；
+  构建期额外写出 `dist/rss.xml`（频道 + 15 个分类聚合更新）。
+- 词条详情打开时同步更新页面 title / description / canonical，关闭后复原。
+- `index.html` 移除写死的 og/twitter 标题描述（改由运行时与预渲染按页注入），
+  新增 `og:image:alt`、`twitter:image:alt`、RSS `alternate` 链接。
+- 构建收尾给已预渲染静态正文的 HTML 移除加载遮罩（`prerender-unshield`），
+  首帧即可见正文。
+- `_headers` 为 `/assets/*` 与 `/fonts/*` 加一年 immutable 缓存。
+
+### 词条星图
+
+- 恢复少量**背景游离丝线**（`primary: false`）：只连 42–460 距离区间内的中近距高亲和边，
+  每节点最多 2 条、总数上限为节点数的 14%（最多 135 条），并沿用成对回绕与裁剪，
+  不会横穿全屏；星图细节层次更丰富而不过量。
+- 详情面板与链接区滚动容器独立，切词条时复位到顶部；键盘可在关联星标间移动高亮。
+
+### 减弱动效
+
+- 新增**站点级减弱动效开关**（设置项 `reducedMotion`，持久化），与系统
+  `prefers-reduced-motion` 取并集：开启后 `html[data-motion="reduce"]`
+  全局生效，3D 自动旋转、相机飞行与 CSS 动画一并收敛。
+- `data-motion` 属性收敛为**单一所有者**：只由 `lib/motion.ts` 写入，并在 `main.ts`
+  侧效应导入以保证任何路由挂载前即生效。此前 V3 视图另有一处重复写入且仅在进入
+  主图时才生效 —— `/legacy`、`/stars` 等页面拿不到站点开关，离开主图后属性还会残留。
+- V3 滚动跳转改读统一的 `prefersReducedMotion()`（原读裸 atom，忽略系统偏好）。
 
 ## v6.0.0 — 2026-11-28 — 主图换代 V3 · 词条星图无限卷轴 · 语义实体四维 · 数据与字形同步
 
@@ -174,51 +291,3 @@
 - **全库清理「模仿 / 借鉴」类注释**：溯源表述全部改写为独立陈述，功能与行为零改动。
 - **`.gitignore` 收紧**：`.tmp-*` 统一覆盖临时文件与目录，交付物快照 zip（含编号副本）不入库。
 - 636 个单测全绿。
-
-## v6.1.1 — 2026-12-04 — 手册与历史上的今天标点规范化
-
-- 这两份数据不走 `normalizeData` 的 `replaceQuotes` 管线（那是 `iceberg.json` 专用），
-  因此弯引号一直没被统一。按站点默认风格（corner）就地规范：
-  - **`on-this-day.csv`**：5 行修正 —— 弯引号 `“”‘’` → 直角引号 `「」『』`。
-  - **`handbook.md`**：12 行修正 —— 弯引号统一为直角引号；正中一句
-    `超出自然法则和科学解释范围的现象或事件;` 的半角分号 → 全角。
-- 明确**不动**的标点（避免误伤）：数字小数点（`0.12` / `9.0级` / `1.5米`）、
-  拉丁缩写点（`J.K.罗琳` / `D.B. Cooper`）、文件扩展名（`Sonic.exe`）、
-  `Wow!` 与 `Wow!信号`（原文感叹语气）、Markdown 链接语法与协议名
-  （`[显示文字](地址)` / `javascript:` / `data:`）、HTML 注释块（写作约定示例）。
-- 结构零变化：CSV 行数 218、列数 6、逗号结构逐行比对无差异；
-  Markdown 标题层级与行尾硬换行（`\`）保留。
-
-## v6.1.0 — 2026-12-04 — SEO 运行时统一层 · 背景游离丝线 · 减弱动效开关
-
-### SEO
-
-- 新增 `src/lib/seo.ts`：把 title / description / canonical / og / twitter / robots
-  的组装与写入收敛为单一入口（`resolveRouteSeo` + `applySeoMeta`），路由 `afterEach`
-  只调这一处；描述统一折叠空白并裁到 150 字。
-- 预渲染同步升级：每页输出互不相同的 og:title / og:description / twitter 卡片，
-  首页与 /category 页补 JSON-LD（CollectionPage + ItemList + Breadcrumb）；
-  构建期额外写出 `dist/rss.xml`（频道 + 15 个分类聚合更新）。
-- 词条详情打开时同步更新页面 title / description / canonical，关闭后复原。
-- `index.html` 移除写死的 og/twitter 标题描述（改由运行时与预渲染按页注入），
-  新增 `og:image:alt`、`twitter:image:alt`、RSS `alternate` 链接。
-- 构建收尾给已预渲染静态正文的 HTML 移除加载遮罩（`prerender-unshield`），
-  首帧即可见正文。
-- `_headers` 为 `/assets/*` 与 `/fonts/*` 加一年 immutable 缓存。
-
-### 词条星图
-
-- 恢复少量**背景游离丝线**（`primary: false`）：只连 42–460 距离区间内的中近距高亲和边，
-  每节点最多 2 条、总数上限为节点数的 14%（最多 135 条），并沿用成对回绕与裁剪，
-  不会横穿全屏；星图细节层次更丰富而不过量。
-- 详情面板与链接区滚动容器独立，切词条时复位到顶部；键盘可在关联星标间移动高亮。
-
-### 减弱动效
-
-- 新增**站点级减弱动效开关**（设置项 `reducedMotion`，持久化），与系统
-  `prefers-reduced-motion` 取并集：开启后 `html[data-motion="reduce"]`
-  全局生效，3D 自动旋转、相机飞行与 CSS 动画一并收敛。
-- `data-motion` 属性收敛为**单一所有者**：只由 `lib/motion.ts` 写入，并在 `main.ts`
-  侧效应导入以保证任何路由挂载前即生效。此前 V3 视图另有一处重复写入且仅在进入
-  主图时才生效 —— `/legacy`、`/stars` 等页面拿不到站点开关，离开主图后属性还会残留。
-- V3 滚动跳转改读统一的 `prefersReducedMotion()`（原读裸 atom，忽略系统偏好）。

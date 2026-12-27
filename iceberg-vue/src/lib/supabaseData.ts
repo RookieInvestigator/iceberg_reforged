@@ -130,14 +130,18 @@ export async function fetchComments(itemId: string, userId?: string, opts?: { of
   // 当前用户的点赞状态
   let userLiked = new Set<number>()
   if (userId && ids.length) {
-    const { data: likes } = await supabase
+    const { data: likes, error: likesErr } = await supabase
       .from('interactions')
       .select('target_id')
       .eq('user_id', userId)
       .eq('target_type', 'comment')
       .eq('type', 'like')
       .filter('target_id', 'in', `(${ids.map(id => `"${id}"`).join(',')})`)
-    if (likes) userLiked = new Set(likes.map(l => Number(l.target_id)))
+    if (likesErr) {
+      reportError('supabase', likesErr, { op: 'comment-user-likes' })
+    } else if (likes) {
+      userLiked = new Set(likes.map(l => Number(l.target_id)))
+    }
   }
 
   for (const c of page) {
@@ -184,6 +188,7 @@ export async function fetchCommentCount(itemId: string): Promise<number> {
 
 /** 发表评论（登录或匿名） */
 export async function postComment(itemId: string, content: string, anonName?: string) {
+  if (!isSupabaseReady()) throw new Error('登录服务未配置')
   const { data: { user } } = await supabase.auth.getUser()
   const payload: Record<string, any> = { item_id: itemId, content }
   if (user) {
@@ -198,6 +203,7 @@ export async function postComment(itemId: string, content: string, anonName?: st
 
 /** 删除评论 */
 export async function deleteComment(commentId: number) {
+  if (!isSupabaseReady()) throw new Error('登录服务未配置')
   const { error } = await supabase.from('comments').delete().eq('id', commentId)
   if (error) throw error
   // P1-14：其点赞行由数据库触发器 trg_comments_delete_likes 级联清理
@@ -254,6 +260,7 @@ export async function fetchInteractionCount(_targetType: 'item' | 'comment', tar
  * 幂等性：唯一约束兜底 —— 并发双插时 insert 抛错，调用方回滚，不产生脏数据。
  */
 export async function toggleInteraction(targetType: 'item' | 'comment', targetId: string, type: InteractionType) {
+  if (!isSupabaseReady()) throw new Error('登录服务未配置')
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) throw new Error('请先登录')
 
@@ -298,6 +305,7 @@ export async function fetchMyInteractions(targetType: 'item' | 'comment', target
 
 /** 同步本地收藏到云端（以本地为准的双向 diff：新增缺失、删除多余）。F11：错误全部抛出 */
 export async function syncFavorites(itemIds: string[]) {
+  if (!isSupabaseReady()) return
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) return
 
@@ -348,24 +356,28 @@ export async function fetchUserStats(): Promise<UserStats | null> {
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) return null
 
-  const [cRes, fRes, lRes] = await Promise.all([
+  const [cRes, fRes, lRes, favsRes] = await Promise.all([
     supabase.from('comments').select('id', { count: 'exact', head: true }).eq('user_id', user.id),
     supabase.from('interactions').select('user_id', { count: 'exact', head: true }).eq('user_id', user.id).eq('target_type', 'item').eq('type', 'favorite'),
     supabase.from('interactions').select('user_id', { count: 'exact', head: true }).eq('user_id', user.id).eq('type', 'like'),
+    supabase.from('interactions').select('target_id').eq('user_id', user.id).eq('target_type', 'item').eq('type', 'favorite'),
   ])
-
-  const { data: favs } = await supabase.from('interactions').select('target_id').eq('user_id', user.id).eq('target_type', 'item').eq('type', 'favorite')
+  if (cRes.error) throw cRes.error
+  if (fRes.error) throw fRes.error
+  if (lRes.error) throw lRes.error
+  if (favsRes.error) throw favsRes.error
 
   return {
     comments: cRes.count || 0,
     favorites: fRes.count || 0,
     likes: lRes.count || 0,
-    favoriteIds: (favs || []).map(r => r.target_id),
+    favoriteIds: (favsRes.data || []).map(r => r.target_id),
   }
 }
 
 /** 从云端拉取收藏 */
 export async function fetchMyFavorites(): Promise<string[]> {
+  if (!isSupabaseReady()) return []
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) return []
   const { data } = await throwIfError(

@@ -52,6 +52,8 @@ const props = withDefaults(
     fps?: number
     /** [项目扩展] 冻结时间帧（减弱动效开启时，仅在尺寸或 uniform 变化时重绘单帧） */
     frozen?: boolean
+    /** [项目扩展] 可选覆盖 backing store 分辨率缩放（未传则走默认 bgResolutionScale） */
+    resolutionScale?: number
   }>(),
   {
     colorA: '#001220',
@@ -112,7 +114,7 @@ onMounted(() => {
       fragmentShader: prepareFragmentShader(fragmentShader, fragmentHeader),
       uniforms: buildUniforms(props),
       // 性能：backing store 半分辨率（低频渐变视觉无损，片元数 1/4）+ fps 封顶（慢速流动无感）
-      resolutionScale: bgResolutionScale(),
+      resolutionScale: props.resolutionScale ?? bgResolutionScale(),
       fps: props.fps,
     })
     if (props.frozen) engine.setFrozen(true)
@@ -143,9 +145,14 @@ watch(
   ],
   syncUniforms,
 )
-// fps / frozen 动态调整：只更新引擎状态，无需重传 uniforms
+// fps / frozen / resolutionScale 动态调整：只更新引擎状态，无需重传 uniforms
 watch(() => props.fps, (fps) => engine?.setFps(fps ?? 30))
 watch(() => props.frozen, (frozen) => engine?.setFrozen(!!frozen))
+watch(() => props.resolutionScale, (scale) => {
+  if (typeof scale === 'number' && Number.isFinite(scale)) {
+    engine?.setResolutionScale(scale)
+  }
+})
 
 onUnmounted(() => {
   document.removeEventListener('visibilitychange', onVisibilityChange)

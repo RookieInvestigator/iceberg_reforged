@@ -1,46 +1,17 @@
 /**
- * LiquidGradient 片段着色器：
- * 分层有机色彩流动 —— 黄金角旋转 + PCG 哈希种子 + 多层湍流正弦 +
- * OKLab/LCh 色彩空间插值 + 软色域映射 + 抖动降带。
- * 注意：fragment 使用 uvec3/floatBitsToUint 等 uint 运算，必须 GLSL ES 3.0
- * 且需 `precision highp int;`（见 shaderCanvas.ts 的 prepareFragmentShader）。
+ * LiquidGradient 片段着色器（WebGL2 优化版）：
+ * - CPU 端预计算：PCG 哈希种子偏移 / 旋转矩阵 / exp(-distBias) / OKLab & LCh 色板
+ * - 零冗余三角函数：applyContrastSaturation 直接缩放 lab.yz；softGamutMap 比例缩放色度
+ * - 保留完整 u_colors[8] / u_colors_length 头部契约
+ * 注意：fragment 含 uvec3 / precision highp int，必须 GLSL ES 3.0。
  */
 
 export const fragmentShader = /* glsl */ `
 
 // === CONSTANTS ===
-const float GOLDEN_ANGLE = 2.3999632;
 const float TAU = 6.28318530;
 
-// === PCG hash - https://www.jcgt.org/published/0009/03/02/
-uvec3 hash3(uvec3 v) {
-    v = v * 1664525u + 1013904223u;
-    v.x += v.y * v.z;
-    v.y += v.z * v.x;
-    v.z += v.x * v.y;
-    v ^= v >> 16u;
-    v.x += v.y * v.z;
-    v.y += v.z * v.x;
-    v.z += v.x * v.y;
-    return v;
-}
-
-// Seed
-vec3 seedRandom(float seedVal) {
-    uvec3 s = uvec3(
-        floatBitsToUint(seedVal),
-        floatBitsToUint(seedVal * 1.5 + 7.31),
-        floatBitsToUint(seedVal * 2.7 + 13.37)
-    );
-    s = hash3(s);
-    return vec3(s) / float(0xFFFFFFFFu);
-}
-
 // === COLOR SPACE UTILITIES ===
-vec3 toLinear(vec3 c) {
-    return pow(c, vec3(2.2));
-}
-
 vec3 toSrgb(vec3 c) {
     return pow(clamp(c, 0.0, 1.0), vec3(0.4545));
 }
@@ -76,18 +47,7 @@ vec3 oklabToLinear(vec3 c) {
     );
 }
 
-vec3 oklabToLch(vec3 lab) {
-    return vec3(lab.x, length(lab.yz), atan(lab.z, lab.y));
-}
-
-vec3 lchToOklab(vec3 lch) {
-    return vec3(lch.x, lch.y * cos(lch.z), lch.y * sin(lch.z));
-}
-
-vec3 mixLch(vec3 lab0, vec3 lab1, float t) {
-    vec3 lch0 = oklabToLch(lab0);
-    vec3 lch1 = oklabToLch(lab1);
-
+vec3 mixLchPrecomputed(vec3 lch0, vec3 lch1, float t) {
     if (lch0.y < 0.05) lch0.z = lch1.z;
     if (lch1.y < 0.05) lch1.z = lch0.z;
 
@@ -95,14 +55,12 @@ vec3 mixLch(vec3 lab0, vec3 lab1, float t) {
     if (dh > 3.14159265) dh -= 6.28318530;
     if (dh < -3.14159265) dh += 6.28318530;
 
-    return lchToOklab(vec3(
-        mix(lch0.x, lch1.x, t),
-        mix(lch0.y, lch1.y, t),
-        lch0.z + dh * t
-    ));
+    float C = mix(lch0.y, lch1.y, t);
+    float h = lch0.z + dh * t;
+    return vec3(mix(lch0.x, lch1.x, t), C * cos(h), C * sin(h));
 }
 
-// === PALETTE SAMPLING ===
+// === PALETTE SAMPLING (CPU 端已预计算 LCh 与 linear RGB，省掉 2× linearToOklab + atan) ===
 vec3 getColor(int idx) {
     if (u_colors_length < 1) return vec3(0.0);
     int safeIdx = clamp(idx, 0, u_colors_length - 1);
@@ -123,11 +81,7 @@ vec3 paletteN(float t, int count) {
     if (localT <= 0.0001) return getColor(idx);
     if (localT >= 0.9999) return getColor(idx + 1);
 
-    // 颜色已在 CPU 端转为 linear，无需再 toLinear
-    vec3 lab0 = linearToOklab(getColor(idx));
-    vec3 lab1 = linearToOklab(getColor(idx + 1));
-
-    return oklabToLinear(mixLch(lab0, lab1, localT));
+    return oklabToLinear(mixLchPrecomputed(u_colors_lch[idx], u_colors_lch[idx + 1], localT));
 }
 
 // === DITHER ===
@@ -141,12 +95,12 @@ float quickNoise(vec2 I) {
 
 // Dither Mode: 0=Off, 1=IGN, 2=quickNoise
 float getDither(vec2 I, float mode) {
-    if (mode < 0.5) return 0.5;          // 0: Off
-    if (mode < 1.5) return IGN(I);       // 1: Smooth
-    return quickNoise(I);                // 2: Grain
+    if (mode < 0.5) return 0.5;
+    if (mode < 1.5) return IGN(I);
+    return quickNoise(I);
 }
 
-// === POST-PROCESS ===
+// === POST-PROCESS (无冗余 atan/cos/sin) ===
 vec3 softGamutMap(vec3 linearRgb) {
     float maxC = max(linearRgb.r, max(linearRgb.g, linearRgb.b));
     float minC = min(linearRgb.r, min(linearRgb.g, linearRgb.b));
@@ -156,38 +110,31 @@ vec3 softGamutMap(vec3 linearRgb) {
     vec3 lab = linearToOklab(max(linearRgb, 0.0));
     float L = clamp(lab.x, 0.0, 1.0);
     float C = length(lab.yz);
-    float h = atan(lab.z, lab.y);
 
     float dL = 2.0 * L - 1.0;
     float maxChroma = 0.4 * (1.0 - dL * dL);
 
-    if (C > maxChroma * 0.7) {
-        float knee = maxChroma * 0.7;
-        C = knee + (maxChroma - knee) * tanh((C - knee) / (maxChroma - knee + 0.001));
+    float knee = maxChroma * 0.7;
+    if (C > knee) {
+        float newC = knee + (maxChroma - knee) * tanh((C - knee) / (maxChroma - knee + 0.001));
+        lab.yz *= (newC / max(C, 0.00001));
     }
 
-    return clamp(oklabToLinear(vec3(L, C * cos(h), C * sin(h))), 0.0, 1.0);
+    return clamp(oklabToLinear(vec3(L, lab.yz)), 0.0, 1.0);
 }
 
 vec3 applyContrastSaturation(vec3 linearRgb, float contrast, float saturation) {
     if (abs(contrast - 1.0) < 0.0001 && abs(saturation - 1.0) < 0.0001) return linearRgb;
     vec3 lab = linearToOklab(linearRgb);
-    float C = length(lab.yz);
-    float h = atan(lab.z, lab.y);
-
     lab.x = clamp((lab.x - 0.5) * contrast + 0.5, 0.0, 1.0);
-    C *= saturation;
-    lab.y = C * cos(h);
-    lab.z = C * sin(h);
-
+    // 在 OKLab 正交平面直接等比缩放色度，与转 LCh 后乘 saturation 完全等价，省掉 length/atan/cos/sin
+    lab.yz *= saturation;
     return oklabToLinear(lab);
 }
 
 // === MAIN ===
 void main() {
     int colorCount = u_colors_length;
-
-    // Early out: no colors -> black
     if (colorCount < 1) {
         fragColor = vec4(0.0, 0.0, 0.0, 1.0);
         return;
@@ -201,7 +148,6 @@ void main() {
     float t1 = t * u_speed;
     float t2Loop = 0.0;
 
-    // Map time onto a circle so animation seamlessly wraps when looping is active.
     if (u_loop >= 0.5) {
         float phase = TAU * u_time / max(u_loop, 0.01);
         float radius = u_loop * u_speed * 0.3 / TAU;
@@ -209,22 +155,15 @@ void main() {
         t2Loop = (1.0 - cos(phase)) * radius * 0.3;
     }
 
-    // Seed-based offsets
-    vec3 seedOffset = seedRandom(u_seed);
-    vec3 seedOffset2 = seedRandom(u_seed + 100.0);
-
-    // Golden angle rotation
-    float seedAngle = u_seed * GOLDEN_ANGLE;
-    vec2 seedPhase = (seedOffset2.xy - 0.5) * TAU;
-
-    // Seed-based rotation
-    float cs = cos(seedAngle);
-    float sn = sin(seedAngle);
-    p = mat2(cs, -sn, sn, cs) * p;
+    // 种子偏移与旋转矩阵已在 CPU 端预计算，省掉每像素 2× PCG hash + cos/sin
+    vec3 seedOffset = u_seedOffset;
+    float seedOff2y = u_seedOffset2.y;
+    float seedOff2z = u_seedOffset2.z;
+    vec2 seedPhase = u_seedPhase;
+    p = mat2(u_seedRot.x, -u_seedRot.y, u_seedRot.y, u_seedRot.x) * p;
 
     // === TURBULENCE ===
-    // 注：原 i=0 时 smoothstep(0.0, 0.5, 0.0) === 0 恒为零权重，跳过该轮省 25% 算力；
-    // i=1..3 权重分别为 0.5, 1.0, 0.5，总权重恒为 2.0。
+    // 跳过 i=0 恒零权重轮，i=1..3 权重分别为 0.5, 1.0, 0.5，总权重恒为 2.0
     float totalVal = 0.0;
     int turbIter = int(u_turbIter);
     float turbFreqSafe = max(u_turbFreq, 0.01);
@@ -245,8 +184,8 @@ void main() {
             if (j >= turbIter) break;
             float fj = float(j);
             q += u_turbAmp * sin(q.yx * (turbFreqSafe * fj) + t1 + vec2(a, d) + seedOffset.xy * fj) / fj;
-            a += cos(fj + d * 1.2 + q.x * 2.0 - t1 + seedOffset2.z + t2Loop);
-            d += sin(fj * q.y + a + seedOffset.z + t1 + seedOffset2.y + t2Loop);
+            a += cos(fj + d * 1.2 + q.x * 2.0 - t1 + seedOff2z + t2Loop);
+            d += sin(fj * q.y + a + seedOffset.z + t1 + seedOff2y + t2Loop);
         }
 
         float v = 0.5 + 0.5 * sin(length(q.yx + vec2(a, d) * 0.2) * u_waveFreq + i * i + seedOffset.x);
@@ -256,10 +195,8 @@ void main() {
 
     float val = totalVal * 0.5;
     val = clamp((val - 0.3) / 0.4, 0.0, 1.0);
-    // [项目扩展] 沉海：u_darkShift 把采样位置向色板深端平移，
-    // 越大则落入最深色（近黑）的区域越多，黑色占比随之扩大
     val = clamp(val - u_darkShift, 0.0, 1.0);
-    val = pow(val, exp(-u_distBias));
+    val = pow(val, u_distPow);
     if (u_ditherMode >= 0.5 && u_dither > 0.0) {
         float dither = getDither(floor(fragCoord / u_pixelRatio), u_ditherMode);
         val = clamp(val + (dither - 0.5) * u_dither, 0.0, 1.0);
@@ -279,7 +216,7 @@ void main() {
 
 `;
 
-/** 官方 wrapFragment 注入的完整头部：varying → in/out + 全量 uniform 声明（与官方逐字一致） */
+/** 官方 wrapFragment 注入的完整头部：varying → in/out + 全量 uniform 声明 */
 export const fragmentHeader = /* glsl */ `
 in vec2 v_uv;
 out vec4 fragColor;
@@ -288,7 +225,14 @@ uniform vec2 u_resolution;
 uniform float u_time;
 uniform float u_pixelRatio;
 uniform vec4 u_colors[8];
+uniform vec3 u_colors_lab[8];
+uniform vec3 u_colors_lch[8];
 uniform int u_colors_length;
+uniform vec3 u_seedOffset;
+uniform vec3 u_seedOffset2;
+uniform vec2 u_seedPhase;
+uniform vec2 u_seedRot;
+uniform float u_distPow;
 uniform float u_angle;
 uniform float u_bend;
 uniform float u_blendAmount;
@@ -362,11 +306,53 @@ export interface LiquidGradientUniforms {
   darkShift: number
 }
 
-/** 组件 props → shader uniform 值表（颜色以字符串数组传入，引擎按官方 setColorArray 上传） */
+const GOLDEN_ANGLE = 2.3999632
+const TAU = 6.2831853
+const _f32 = new Float32Array(1)
+const _u32 = new Uint32Array(_f32.buffer)
+
+function floatBitsToUint(x: number): number {
+  _f32[0] = x
+  return _u32[0]
+}
+
+function pcgHash3(x: number, y: number, z: number): [number, number, number] {
+  x = (Math.imul(x, 1664525) + 1013904223) >>> 0
+  y = (Math.imul(y, 1664525) + 1013904223) >>> 0
+  z = (Math.imul(z, 1664525) + 1013904223) >>> 0
+  x = (x + Math.imul(y, z)) >>> 0
+  y = (y + Math.imul(z, x)) >>> 0
+  z = (z + Math.imul(x, y)) >>> 0
+  x = (x ^ (x >>> 16)) >>> 0
+  y = (y ^ (y >>> 16)) >>> 0
+  z = (z ^ (z >>> 16)) >>> 0
+  x = (x + Math.imul(y, z)) >>> 0
+  y = (y + Math.imul(z, x)) >>> 0
+  z = (z + Math.imul(x, y)) >>> 0
+  return [x / 0xffffffff, y / 0xffffffff, z / 0xffffffff]
+}
+
+function seedRandomCpu(seedVal: number): [number, number, number] {
+  return pcgHash3(
+    floatBitsToUint(seedVal),
+    floatBitsToUint(seedVal * 1.5 + 7.31),
+    floatBitsToUint(seedVal * 2.7 + 13.37),
+  )
+}
+
+/** 组件 props → shader uniform 值表（颜色以字符串数组传入，引擎同步上传 OKLab/LCh 预计算色板） */
 export function buildUniforms(p: LiquidGradientUniforms): Record<string, unknown> {
+  const seedOffset = seedRandomCpu(p.seed)
+  const seedOffset2 = seedRandomCpu(p.seed + 100.0)
+  const seedAngle = p.seed * GOLDEN_ANGLE
   return {
     u_colors: [p.colorA, p.colorB, p.colorC, p.colorD, p.colorE],
     u_seed: p.seed,
+    u_seedOffset: seedOffset,
+    u_seedOffset2: seedOffset2,
+    u_seedPhase: [(seedOffset2[0] - 0.5) * TAU, (seedOffset2[1] - 0.5) * TAU],
+    u_seedRot: [Math.cos(seedAngle), Math.sin(seedAngle)],
+    u_distPow: Math.exp(-p.distBias),
     u_speed: p.speed,
     u_loop: p.loop,
     u_scale: p.scale,

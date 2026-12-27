@@ -1,5 +1,6 @@
 import { toEntryView, type EntryView } from '../iceberg/entryView'
 import { itemCategories } from '../iceberg/extraCategories'
+import type { EntityRecord } from '../iceberg/appendix'
 import type { V3Dataset, V3Item } from './keys'
 
 export type V3Sort = 'default' | 'title-asc' | 'title-desc' | 'category'
@@ -17,9 +18,31 @@ interface RelIndex {
   catIdx: Map<string, string[]>
   tagIdx: Map<string, string[]>
   bgIdx: Map<string, string[]>
+  /** 实体值 → 拥有该实体的词条 id 列表；键带类型前缀（n/p/t/plat），避免同名跨类型混算 */
+  entIdx: Map<string, string[]>
 }
 
 const relIndexCache = new WeakMap<V3Dataset, RelIndex>()
+
+/** 实体打分忽略的超高频噪声词阈值（df 超过此值视为通用词，无区分度） */
+const ENTITY_DF_CUTOFF = 60
+/** 实体类型前缀 → 每个共享实体的权重与单类别封顶 */
+const ENTITY_WEIGHTS: Record<string, { w: number; cap: number }> = {
+  n: { w: 4, cap: 8 },     // 核心名词：区分度最高
+  p: { w: 3, cap: 6 },     // 地名
+  t: { w: 2, cap: 4 },     // 时间
+  plat: { w: 2, cap: 4 },  // 发布平台
+}
+
+function entityKeys(rec: EntityRecord | undefined): string[] {
+  if (!rec) return []
+  const out: string[] = []
+  for (const n of rec.nouns || []) out.push('n:' + n)
+  for (const p of rec.places || []) out.push('p:' + p)
+  for (const t of rec.times || []) out.push('t:' + t)
+  for (const pl of rec.platforms || []) out.push('plat:' + pl)
+  return out
+}
 
 function getRelIndex(ds: V3Dataset): RelIndex {
   const hit = relIndexCache.get(ds)
@@ -28,6 +51,7 @@ function getRelIndex(ds: V3Dataset): RelIndex {
   const catIdx = new Map<string, string[]>()
   const tagIdx = new Map<string, string[]>()
   const bgIdx = new Map<string, string[]>()
+  const entIdx = new Map<string, string[]>()
 
   for (const item of ds.items) {
     let catList = catIdx.get(item.category)
@@ -55,9 +79,24 @@ function getRelIndex(ds: V3Dataset): RelIndex {
       }
       bgList.push(item.id)
     }
+
+    // 实体倒排：先收集本词条的实体，构建后再按 df 过滤高频词
+    for (const key of entityKeys(ds.entities.get(item.id))) {
+      let list = entIdx.get(key)
+      if (!list) {
+        list = []
+        entIdx.set(key, list)
+      }
+      list.push(item.id)
+    }
   }
 
-  const built: RelIndex = { catIdx, tagIdx, bgIdx }
+  // 高频通用词（互联网/都市传说/灵异…）无区分度，直接移出索引
+  for (const [key, ids] of entIdx) {
+    if (ids.length > ENTITY_DF_CUTOFF) entIdx.delete(key)
+  }
+
+  const built: RelIndex = { catIdx, tagIdx, bgIdx, entIdx }
   relIndexCache.set(ds, built)
   return built
 }
@@ -75,9 +114,10 @@ function pickRelatedSingle(ds: V3Dataset, item: V3Item) {
     }
   }
 
-  const { catIdx, tagIdx, bgIdx } = getRelIndex(ds)
+  const { catIdx, tagIdx, bgIdx, entIdx } = getRelIndex(ds)
   const scores = new Map<string, number>()
   const bgN = new Map<string, number>()
+  const entHits = new Map<string, Record<string, number>>()
 
   for (const id of catIdx.get(item.category) || []) {
     if (!usedIds.has(id)) scores.set(id, 3)
@@ -94,6 +134,28 @@ function pickRelatedSingle(ds: V3Dataset, item: V3Item) {
   }
   for (const [id, n] of bgN) {
     scores.set(id, (scores.get(id) || 0) + Math.min(n, 3))
+  }
+
+  // 实体/关键词打分：共享地名/时间/核心名词/平台，按类型加权并单类别封顶。
+  // 高频噪声词已在 getRelIndex 里按 df 过滤，这里只累加有区分度的实体。
+  for (const key of entityKeys(ds.entities.get(item.id))) {
+    const cfg = ENTITY_WEIGHTS[key.slice(0, key.indexOf(':'))]
+    if (!cfg) continue
+    const prefix = key.slice(0, key.indexOf(':') + 1)
+    for (const id of entIdx.get(key) || []) {
+      if (usedIds.has(id)) continue
+      const hit = entHits.get(id) || {}
+      hit[prefix] = (hit[prefix] || 0) + 1
+      entHits.set(id, hit)
+    }
+  }
+  for (const [id, hits] of entHits) {
+    let bonus = 0
+    for (const [prefix, n] of Object.entries(hits)) {
+      const cfg = ENTITY_WEIGHTS[prefix.slice(0, -1)]
+      if (cfg) bonus += Math.min(n * cfg.w, cfg.cap)
+    }
+    if (bonus > 0) scores.set(id, (scores.get(id) || 0) + bonus)
   }
 
   const pool: Array<[string, number]> = []

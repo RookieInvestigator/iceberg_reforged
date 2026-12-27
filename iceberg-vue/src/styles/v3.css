@@ -125,7 +125,7 @@
 }
 .v3-navwrap {
   position: sticky;
-  top: 12px;
+  top: calc(12px + var(--bulletin-offset, 0px));
   z-index: var(--v3-z-nav);
   margin-top: 2.25rem;
   margin-bottom: 3rem;
@@ -913,6 +913,7 @@
 .v3-cmark.cm-12 { clip-path: polygon(26% 0, 100% 0, 74% 100%, 0 100%); }
 .v3-cmark.cm-13 { clip-path: polygon(50% 0%, 100% 38%, 82% 100%, 18% 100%, 0% 38%); }
 .v3-cmark.cm-14 { clip-path: polygon(0 5%, 100% 5%, 58% 50%, 100% 95%, 0 95%, 42% 50%); }
+.v3-cmark.cm-15 { clip-path: polygon(0% 0%, 25% 0%, 50% 32%, 75% 0%, 100% 0%, 68% 50%, 100% 100%, 75% 100%, 50% 68%, 25% 100%, 0% 100%, 32% 50%); border-radius: 1px; }
 
 .v3-root.is-colorblind .v3-entry {
   color: #eef1f6;

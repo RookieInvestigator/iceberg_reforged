@@ -26,7 +26,10 @@ const data = normalizeData(raw)
 const items: ReviewItem[] = Object.entries(data.tiers).flatMap(([tier, list]) =>
   list.map((i) => ({ ...i, tier })))
 const itemMap = new Map<string, ReviewItem>(items.map((i) => [i.id, i]))
-const titles: Record<string, string> = Object.fromEntries(items.map((i) => [i.id, i.title]))
+const titles: Record<string, string> = {
+  ...Object.fromEntries(items.map((i) => [i.id, i.title])),
+  __site__: '站点综合反馈',
+}
 // 分类下拉与标签多选的选项（来自主数据的两张表：categoryColors 的键 / tagMap 的值）
 const categoryOptions = Object.keys(data.categoryColors || {})
 const tagOptions = Object.values(data.tagMap || {})
@@ -84,14 +87,16 @@ const decidedItems = computed(() => itemIdsOf(rows.value.filter((r) => decisions
 // 提交者概览：本轮反馈基本来自同一人，直接显示昵称比显示「1 位」有用
 const submitterLabel = computed(() => {
   const uids = [...new Set(rows.value.map((r) => r.userId).filter(Boolean))]
-  if (!uids.length) return '—'
+  const anonCount = rows.value.filter((r) => !r.userId).length
+  if (!uids.length) return anonCount ? `仅匿名访客（${anonCount} 条）` : '—'
   const named = uids.map((u) => names.value[u]).filter(Boolean)
+  const anonSuffix = anonCount ? ` + 匿名 ${anonCount} 条` : ''
   if (uids.length === 1) {
-    if (named.length === 1) return named[0]
-    if (nameState.value === 'pending') return '解析中…'
-    return nameState.value === 'ok' ? '未设昵称' : '离线未解析'
+    if (named.length === 1) return `${named[0]}${anonSuffix}`
+    if (nameState.value === 'pending') return `解析中…${anonSuffix}`
+    return `${nameState.value === 'ok' ? '未设昵称' : '离线未解析'}${anonSuffix}`
   }
-  return `${uids.length} 位提交者（已解出 ${named.length} 个昵称）`
+  return `${uids.length} 位提交者（已解出 ${named.length} 个昵称）${anonSuffix}`
 })
 
 // 过滤条件变化后索引可能越界

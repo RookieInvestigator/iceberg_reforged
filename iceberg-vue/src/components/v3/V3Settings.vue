@@ -254,7 +254,7 @@ const interactionToggles = computed(() => [
         <div class="v3-set-sec">
           <div class="v3-set-h">{{ t('searchEngine') }}</div>
           <div class="v3-opt-row">
-            <button type="button" class="opt-btn" :class="{ 'is-on': se === 'baidu' }" @click="setSearchEngine('baidu')">百度</button>
+            <button type="button" class="opt-btn" :class="{ 'is-on': se === 'baidu' }" @click="setSearchEngine('baidu')">{{ t('searchEngineBaidu') }}</button>
             <button type="button" class="opt-btn" :class="{ 'is-on': se === 'google' }" @click="setSearchEngine('google')">Google</button>
             <button type="button" class="opt-btn" :class="{ 'is-on': se === 'bing' }" @click="setSearchEngine('bing')">Bing</button>
           </div>

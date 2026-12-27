@@ -7,7 +7,7 @@ import type { ContributorRecord, ExtraRecord, ReadingRecord } from '../../lib/ic
 import { pickLinks } from '../../lib/iceberg/entryLinks'
 import type { EntryView } from '../../lib/iceberg/entryView'
 import { extraBadges } from '../../lib/iceberg/extraCategories'
-import { handbookLink } from '../../lib/handbook'
+import { handbookLink, termTip } from '../../lib/handbook'
 import {
   CATEGORY_COLORS_KEY,
   CONTRIBUTORS_MAP_KEY,
@@ -96,7 +96,7 @@ watch(commentWrap, (el) => {
     <div class="meta-row">
       <span v-if="item.tier" class="meta-item meta-chip meta-chip--tier">{{ item.tier }}</span>
 
-      <TipBubble v-if="item.category" :text="item.category" truncate>
+      <TipBubble v-if="item.category" :text="termTip(item.category)">
         <router-link
           :to="handbookLink('criteria', item.category, handbookFrom)"
           class="meta-item meta-chip meta-chip--category"
@@ -107,7 +107,7 @@ watch(commentWrap, (el) => {
         </router-link>
       </TipBubble>
 
-      <TipBubble v-for="extra in secondaryCategories" :key="extra.category" :text="extra.category" truncate>
+      <TipBubble v-for="extra in secondaryCategories" :key="extra.category" :text="termTip(extra.category)">
         <router-link
           :to="handbookLink('criteria', extra.category, handbookFrom)"
           class="meta-item meta-chip meta-chip--category"
@@ -118,7 +118,7 @@ watch(commentWrap, (el) => {
         </router-link>
       </TipBubble>
 
-      <TipBubble v-for="tag in item.tags || []" :key="tag" :text="tag" truncate>
+      <TipBubble v-for="tag in item.tags || []" :key="tag" :text="termTip(tag)">
         <router-link
           :to="handbookLink('criteria', tag, handbookFrom)"
           class="meta-item meta-chip meta-chip--tag"

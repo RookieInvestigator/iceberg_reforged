@@ -2,11 +2,12 @@
 // 术语表 — 页首标签切换 + 分类/标签分离 + 关键词搜索 + A-Z 快速跳转 + 术语互链 + 代表词条示例
 import { computed, nextTick, onActivated, onDeactivated, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ArrowLeft, ArrowUpRight, Search, X } from '@lucide/vue'
+import { ArrowLeft, ArrowUp, ArrowUpRight, Search, X } from '@lucide/vue'
 import type { IcebergMeta } from '../lib/data'
 import { formatUnixDate } from '../lib/data'
 import { activeCategories, activeTags, searchQuery } from '../lib/filterStore'
 import { HANDBOOK_TABS, linkifyHandbookTerms, parseSections, stripMdEm, type HandbookTab, type HandbookTermTarget } from '../lib/handbook'
+import { prefersReducedMotion } from '../lib/motion'
 import RichText from '../components/ui/RichText.vue'
 // 术语表只用到分类色 / 标签表 / 生成时间 / 词条总数 —— 走轻量 meta.json（~3.5KB）与精简示例表（~16KB），
 // 不导入 iceberg.json（否则会拉下 ~1MB 的全量词条数据 chunk）
@@ -317,7 +318,7 @@ function onGlobalKeydown(e: KeyboardEvent) {
 function scrollBelowNav(el: HTMLElement, behavior: ScrollBehavior = 'smooth') {
   const navBottom = hbNavRef.value?.getBoundingClientRect().bottom ?? 120
   const targetTop = window.scrollY + el.getBoundingClientRect().top - Math.max(navBottom, 48) - 18
-  window.scrollTo({ top: Math.max(0, targetTop), behavior })
+  window.scrollTo({ top: Math.max(0, targetTop), behavior: prefersReducedMotion() ? 'auto' : behavior })
 }
 
 // A-Z 字母条：按钮引用表（滚动联动时用它把当前字母滚进可视区）
@@ -357,19 +358,37 @@ function revealLetter(letter: string) {
   const b = btn.getBoundingClientRect()
   const s = strip.getBoundingClientRect()
   if (b.left < s.left + 8 || b.right > s.right - 8) {
-    strip.scrollTo({ left: strip.scrollLeft + (b.left - s.left) - (s.width - b.width) / 2, behavior: 'smooth' })
+    strip.scrollTo({
+      left: strip.scrollLeft + (b.left - s.left) - (s.width - b.width) / 2,
+      behavior: prefersReducedMotion() ? 'auto' : 'smooth',
+    })
   }
 }
 
 // 导航变形：未贴住时透明，贴住后浮成卡片（与冰山图筛选栏同一语义，但保持常驻不自动隐身）
 const stuck = ref(false)
+const showBackTop = ref(false)
 let spyRaf = 0
+
+function scrollToTop() {
+  window.scrollTo({ top: 0, behavior: prefersReducedMotion() ? 'auto' : 'smooth' })
+}
+
+function updateScrollProgress() {
+  const nav = hbNavRef.value
+  if (!nav) return
+  const max = document.documentElement.scrollHeight - window.innerHeight
+  const progress = max > 0 ? Math.min(1, Math.max(0, window.scrollY / max)) : 0
+  nav.style.setProperty('--hb-progress', progress.toFixed(4))
+}
 
 function onSpyScroll() {
   if (spyRaf) return
   spyRaf = requestAnimationFrame(() => {
     spyRaf = 0
     stuck.value = (hbNavRef.value?.getBoundingClientRect().top ?? 999) <= 16
+    showBackTop.value = window.scrollY > 400
+    updateScrollProgress()
     if (performance.now() < clickLock) return
     const letter = currentLetter()
     if (letter && letter !== activeLetter.value) {
@@ -481,8 +500,8 @@ function exampleItemRoute(id: string) {
           <ArrowLeft :size="14" :stroke-width="2" aria-hidden="true" />
           <span>{{ t('backToHome') }}</span>
         </router-link>
-        <h1 class="h1-display">{{ t('handbookTitle') }}</h1>
-        <p class="max-w-2xl text-sm leading-[1.7] text-white-35 sm:text-base">{{ t('handbookIntro') }}</p>
+        <h1 class="h1-display hb-title">{{ t('handbookTitle') }}</h1>
+        <p class="max-w-2xl text-sm leading-[1.75] text-white-55 sm:text-base">{{ t('handbookIntro') }}</p>
       </header>
 
       <!-- 快速筛选跳转栏：毛玻璃圆角工具条，滚动时吸顶常驻 -->
@@ -549,41 +568,42 @@ function exampleItemRoute(id: string) {
                 @click="scrollToLetter(l.letter)">{{ l.letter }}</button>
             </div>
           </div>
+          <div class="hb-progress" aria-hidden="true"></div>
         </div>
       </nav>
 
       <div v-if="activeTab" :id="`hb-panel-${activeTab.key}`" :key="activeTab.key"
         role="tabpanel" :aria-labelledby="`hb-tab-${activeTab.key}`" class="pt-8">
         <template v-if="groups.length">
-          <section v-for="[letter, entries] in groups" :key="letter" class="mb-8">
+          <section v-for="[letter, entries] in groups" :key="letter" class="mb-10 last:mb-0">
             <h2 :id="`hb-letter-${letter}`"
-              class="mb-4 scroll-mt-36 border-b border-white-05 pb-2 text-xl font-black tracking-[0.1em] text-white-55">
-              {{ letter }}<span class="ml-2 align-middle text-tiny font-normal tracking-normal text-white-25">{{ entries.length }}</span>
+              class="hb-letter-heading mb-2 border-b border-white-08 pb-2 text-xl font-black tracking-[0.1em] text-white-60">
+              {{ letter }}<span class="ml-2 align-middle text-tiny font-normal tracking-normal tabular-nums text-white-30">{{ entries.length }}</span>
             </h2>
 
             <!-- 词条百科式排版：只留标题与解释，不用卡片框住每个词条 -->
-            <article v-for="e in entries" :key="e.name" :ref="bindTermEl(e.name)" class="hb-term mb-7 last:mb-0" :class="{ 'hb-flash': flash === e.name }">
-              <h3 class="mb-1.5 flex flex-wrap items-baseline gap-2 text-base font-bold leading-[1.4] text-white-85">
+            <article v-for="e in entries" :key="e.name" :ref="bindTermEl(e.name)" class="hb-term" :class="{ 'hb-flash': flash === e.name }">
+              <h3 class="mb-1.5 flex flex-wrap items-baseline gap-2 text-base font-bold leading-[1.4] text-white-88">
                 <!-- 引导槽：emoji 与色点共用同一固定宽度（w-6），保证名字列在整张列表里对齐 -->
                 <span v-if="e.emoji" class="inline-flex w-6 shrink-0 items-center justify-center self-center text-base leading-none" aria-hidden="true">{{ e.emoji }}</span>
                 <span v-else-if="e.color" class="inline-flex w-6 shrink-0 items-center justify-center self-center" aria-hidden="true">
                   <span class="h-2.5 w-2.5 rounded-full" :style="{ backgroundColor: e.color }"></span>
                 </span>
                 <span>{{ e.name }}</span>
-                <span v-if="typeof e.count === 'number'" class="font-mono text-micro font-normal tabular-nums text-white-30">
+                <span v-if="typeof e.count === 'number'" class="font-mono text-micro font-normal tabular-nums text-white-32">
                   {{ t('handbookEntryCount').replace('{count}', String(e.count)) }}
                 </span>
               </h3>
-              <RichText class="hb-desc max-w-[640px] text-sm leading-[1.85] text-white-55" :text="linkedDescOf(activeTab.key, e)" />
+              <RichText class="hb-desc max-w-[640px] text-sm leading-[1.85] text-white-60" :text="linkedDescOf(activeTab.key, e)" />
 
-              <div v-if="e.examples?.length || activeKey === 'criteria'" class="mt-2.5 flex max-w-[640px] flex-wrap items-center gap-x-2 gap-y-1.5 text-xs">
+              <div v-if="e.examples?.length || activeKey === 'criteria'" class="mt-2.5 flex max-w-[640px] flex-wrap items-center gap-x-3 gap-y-1.5 text-xs">
                 <template v-if="e.examples?.length">
-                  <span class="text-tiny text-white-32">{{ t('handbookExamplesLabel') }}</span>
+                  <span class="text-tiny text-white-35">{{ t('handbookExamplesLabel') }}</span>
                   <router-link
                     v-for="ex in e.examples"
                     :key="ex.id"
                     :to="exampleItemRoute(ex.id)"
-                    class="rounded-xs border border-white-08 bg-white-03 px-2 py-0.5 text-tiny text-white-60 transition-colors hover:border-accent/40 hover:bg-accent/10 hover:text-accent-soft"
+                    class="hb-example-link"
                   >
                     {{ ex.title }}
                   </router-link>
@@ -603,14 +623,14 @@ function exampleItemRoute(id: string) {
         </template>
 
         <div v-else class="rounded-xl border border-dashed border-white-08 bg-white-02 px-6 py-12 text-center">
-          <p class="text-sm text-white-35">{{ isFiltering ? t('noResults') : t('handbookEmpty') }}</p>
+          <p class="text-sm text-white-45">{{ isFiltering ? t('noResults') : t('handbookEmpty') }}</p>
           <div v-if="otherTabMatches.length" class="mt-4 flex flex-wrap items-center justify-center gap-2 text-xs">
             <span class="text-white-40">{{ t('handbookOtherTabMatches') }}</span>
             <button
               v-for="other in otherTabMatches"
               :key="other.key"
               type="button"
-              class="rounded-xs border border-white-10 bg-white-04 px-2.5 py-1 text-tiny text-white-80 transition-colors hover:border-accent/40 hover:text-accent-soft"
+              class="hb-other-tab"
               @click="selectTab(other.key)"
             >
               {{ other.label }} ({{ other.count }})
@@ -627,30 +647,88 @@ function exampleItemRoute(id: string) {
         </div>
       </div>
 
-      <footer class="mt-14 border-t border-white-04 pt-4 text-xs text-white-30">
+      <footer class="mt-14 border-t border-white-05 pt-4 text-xs tabular-nums text-white-35">
         {{ buildDate }} · {{ statsText }}
       </footer>
     </div>
+
+    <Transition name="hb-top-fade">
+      <button
+        v-if="showBackTop"
+        type="button"
+        class="hb-back-top"
+        :title="t('backToTop')"
+        :aria-label="t('backToTop')"
+        @click="scrollToTop"
+      >
+        <ArrowUp :size="18" :stroke-width="2" aria-hidden="true" />
+      </button>
+    </Transition>
   </div>
 </template>
 
 <style scoped>
+.hb-title {
+  text-wrap: balance;
+}
+
+.hb-letter-heading {
+  scroll-margin-top: 10rem;
+}
+
 /* 深链定位目标：吸顶导航补偿 + 高亮聚焦 */
 .hb-term {
-  scroll-margin-top: 9.5rem;
-  border-radius: var(--radius-md);
-  transition: background-color 0.35s ease, box-shadow 0.35s ease;
+  scroll-margin-top: 10rem;
+  margin-inline: -0.75rem;
+  padding: 1.125rem 0.75rem;
+  border-bottom: 1px solid var(--white-04);
+  transition: background-color 0.35s ease, box-shadow 0.35s ease, border-color 0.35s ease;
+}
+.hb-term:last-child {
+  border-bottom-color: transparent;
 }
 .hb-flash {
+  border-radius: var(--radius-md);
   background: color-mix(in srgb, var(--color-accent) 7%, transparent);
-  box-shadow: -3px 0 0 var(--color-accent), 0 0 0 8px color-mix(in srgb, var(--color-accent) 7%, transparent);
+  border-bottom-color: transparent;
+  box-shadow: inset 2px 0 0 var(--color-accent);
 }
+
+/* 示例词条链接：克制的下划线编辑排版，避免碎片化小框 */
+.hb-example-link {
+  border-bottom: 1px solid var(--white-15);
+  padding-bottom: 1px;
+  font-size: var(--font-tiny);
+  color: var(--white-65);
+  transition: color 0.16s ease, border-color 0.16s ease;
+}
+.hb-example-link:hover {
+  color: var(--color-accent-soft);
+  border-bottom-color: color-mix(in srgb, var(--color-accent-soft) 65%, transparent);
+}
+
+.hb-other-tab {
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--white-10);
+  background: var(--white-04);
+  padding: 0.25rem 0.625rem;
+  font-size: var(--font-tiny);
+  color: var(--white-80);
+  transition: border-color 0.15s ease, color 0.15s ease, background-color 0.15s ease;
+}
+.hb-other-tab:hover {
+  border-color: color-mix(in srgb, var(--color-accent) 45%, transparent);
+  background: color-mix(in srgb, var(--color-accent) 8%, transparent);
+  color: var(--color-accent-soft);
+}
+
 /* 反向回跳（仅分类/标签页）：置于词条示例行末，明确可读 */
 .hb-viewin {
   display: inline-flex; align-items: center; gap: 0.2rem;
   margin-left: auto;
+  border-radius: var(--radius-sm);
   background: none; border: none; cursor: pointer; padding: 0.125rem 0.25rem;
-  font-size: var(--font-tiny); color: var(--white-40);
+  font-size: var(--font-tiny); color: var(--white-42);
   transition: color 0.15s;
 }
 .hb-viewin:hover { color: var(--color-accent-soft); }
@@ -658,22 +736,24 @@ function exampleItemRoute(id: string) {
 /* 返回：与 3D / 深潜页同款（lucide 箭头 + backToHome），放在标题上方当面包屑 */
 .hb-back {
   display: inline-flex; align-items: center; gap: 0.35rem;
-  margin-bottom: 0.35rem; font-size: var(--font-xs); color: var(--white-40);
+  margin-bottom: 0.35rem; border-radius: var(--radius-sm);
+  font-size: var(--font-xs); color: var(--white-45);
   transition: color 0.2s;
 }
-.hb-back:hover { color: var(--white-85); }
+.hb-back:hover { color: var(--white-88); }
 
 /* 吸顶导航：沿用全站 v2 表面令牌，与 ICEBERG / 专题页的卡片表面同源 */
 .hb-surface {
+  position: relative;
   overflow: hidden;
   border: 1px solid transparent;
   border-radius: var(--v2-r-lg);
   background: transparent;
   box-shadow: none;
   transition:
-    background-color 0.5s var(--ease-out, cubic-bezier(0.16, 1, 0.3, 1)),
-    border-color 0.5s var(--ease-out, cubic-bezier(0.16, 1, 0.3, 1)),
-    box-shadow 0.5s var(--ease-out, cubic-bezier(0.16, 1, 0.3, 1));
+    background-color 0.45s var(--ease-out, cubic-bezier(0.16, 1, 0.3, 1)),
+    border-color 0.45s var(--ease-out, cubic-bezier(0.16, 1, 0.3, 1)),
+    box-shadow 0.45s var(--ease-out, cubic-bezier(0.16, 1, 0.3, 1));
 }
 .hb-nav.stuck .hb-surface {
   background: var(--v2-surface);
@@ -681,6 +761,22 @@ function exampleItemRoute(id: string) {
   box-shadow: var(--v2-shadow-sm);
   backdrop-filter: blur(var(--v2-blur));
   -webkit-backdrop-filter: blur(var(--v2-blur));
+}
+
+/* 吸顶时的阅读进度细线：仅使用 transform 合成层 */
+.hb-progress {
+  position: absolute;
+  inset: auto 0 0 0;
+  height: 1px;
+  background: color-mix(in srgb, var(--color-accent) 65%, transparent);
+  opacity: 0;
+  transform-origin: left center;
+  transform: scaleX(var(--hb-progress, 0));
+  pointer-events: none;
+  transition: opacity 0.28s ease;
+}
+.hb-nav.stuck .hb-progress {
+  opacity: 1;
 }
 
 /* 选项卡：移动端三等分铺满（三个标签都完整可见） */
@@ -749,17 +845,17 @@ function exampleItemRoute(id: string) {
   pointer-events: none;
 }
 .hb-search-input {
-  height: 1.75rem;
+  height: 1.875rem;
   width: 100%;
   border-radius: var(--radius-sm);
   border: 1px solid var(--white-08);
   background: var(--white-03);
-  padding: 0 1.6rem 0 1.65rem;
+  padding: 0 1.75rem 0 1.65rem;
   font-size: var(--font-xs);
   color: var(--white-90);
   transition: border-color 0.15s, background-color 0.15s;
 }
-.hb-search-input::placeholder { color: var(--white-32); }
+.hb-search-input::placeholder { color: var(--white-35); }
 .hb-search-input:focus {
   outline: none;
   border-color: var(--white-22);
@@ -767,16 +863,30 @@ function exampleItemRoute(id: string) {
 }
 .hb-search-clear {
   position: absolute;
-  right: 0.3rem;
+  right: 0.25rem;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 1.25rem;
-  height: 1.25rem;
-  color: var(--white-40);
-  transition: color 0.15s;
+  width: 1.375rem;
+  height: 1.375rem;
+  border-radius: var(--radius-sm);
+  color: var(--white-42);
+  transition: color 0.15s, background-color 0.15s;
 }
-.hb-search-clear:hover { color: var(--white-90); }
+.hb-search-clear:hover { color: var(--white-90); background: var(--white-06); }
+
+/* 统一的键盘焦点环 */
+.hb-back:focus-visible,
+.hb-tab:focus-visible,
+.hb-kind-btn:focus-visible,
+.hb-search-clear:focus-visible,
+.hb-az-letter:focus-visible,
+.hb-example-link:focus-visible,
+.hb-viewin:focus-visible,
+.hb-other-tab:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--color-accent) 70%, transparent);
+  outline-offset: 2px;
+}
 
 /* A-Z */
 .hb-az {
@@ -805,14 +915,84 @@ function exampleItemRoute(id: string) {
   .hb-az-letter { height: 1.5rem; min-width: 1.25rem; flex: 1; max-width: 2rem; font-size: var(--font-xs); }
 }
 @media (max-width: 639px) {
-  .hb-controls { padding: 0.35rem 0.5rem; }
+  .hb-letter-heading,
+  .hb-term {
+    scroll-margin-top: 12.5rem;
+  }
+  .hb-controls { padding: 0.4rem 0.5rem; }
+  .hb-kind-btn { height: 2rem; padding: 0 0.65rem; }
   .hb-search-wrap { max-width: none; flex: 1 1 100%; }
+  .hb-search-input { height: 2.125rem; padding-right: 2.125rem; }
+  .hb-search-clear { width: 1.75rem; height: 1.75rem; }
   .hb-az {
-    padding: 0.25rem 0 0.3rem;
+    padding: 0.25rem 0 0.35rem;
     -webkit-mask-image: linear-gradient(to right, transparent 0 10px, #000 10px, #000 calc(100% - 10px), transparent calc(100% - 10px) 100%);
     mask-image: linear-gradient(to right, transparent 0 10px, #000 10px, #000 calc(100% - 10px), transparent calc(100% - 10px) 100%);
   }
   .hb-az-inner { padding: 0 0.75rem; }
-  .hb-az-letter { height: 1.75rem; min-width: 1.875rem; font-size: var(--font-tiny); }
+  .hb-az-letter { height: 1.875rem; min-width: 1.875rem; font-size: var(--font-tiny); }
+}
+
+.hb-back-top {
+  position: fixed;
+  right: 24px;
+  bottom: calc(24px + env(safe-area-inset-bottom, 0px));
+  z-index: 30;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 9999px;
+  border: 1px solid var(--white-10);
+  background: var(--v2-surface);
+  color: var(--white-55);
+  box-shadow: var(--v2-shadow-sm);
+  backdrop-filter: blur(var(--v2-blur));
+  -webkit-backdrop-filter: blur(var(--v2-blur));
+  cursor: pointer;
+  transition: color 0.16s ease, border-color 0.16s ease, background-color 0.16s ease, transform 0.16s ease;
+}
+.hb-back-top:hover {
+  color: var(--white-95);
+  border-color: var(--white-22);
+  background: var(--white-08);
+}
+.hb-back-top:active {
+  transform: scale(0.94);
+}
+.hb-back-top:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--color-accent) 70%, transparent);
+  outline-offset: 2px;
+}
+
+@media (max-width: 639px) {
+  .hb-back-top {
+    right: 16px;
+    bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+    width: 40px;
+    height: 40px;
+  }
+}
+
+.hb-top-fade-enter-active,
+.hb-top-fade-leave-active {
+  transition: opacity 0.2s var(--ease-out, cubic-bezier(0.16, 1, 0.3, 1)), transform 0.2s var(--ease-out, cubic-bezier(0.16, 1, 0.3, 1));
+}
+.hb-top-fade-enter-from,
+.hb-top-fade-leave-to {
+  opacity: 0;
+  transform: translate3d(0, 8px, 0);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hb-surface,
+  .hb-progress,
+  .hb-term,
+  .hb-back-top,
+  .hb-top-fade-enter-active,
+  .hb-top-fade-leave-active {
+    transition: none;
+  }
 }
 </style>

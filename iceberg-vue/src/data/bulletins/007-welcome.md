@@ -1,6 +1,7 @@
 ---
 date: 2026-10-08
 author: AAA冰山图除锈
+avatar: /assets/author-avatar.png
 title: 欢迎！
 ---
 

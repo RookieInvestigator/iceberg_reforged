@@ -1,6 +1,6 @@
 // 吸顶导航显隐规则（冰山图筛选栏与术语表导航共用，保证两处行为完全一致）。
 // 只放纯函数与常量：调用方各自保留自己的 rAF 循环（不要为共用逻辑再拆第二条循环）。
-export const NAV_HOT_ZONE = 96
+export const NAV_HOT_ZONE = 168
 export const NAV_TOP_ZONE = 80
 export const NAV_SCROLL_THRESHOLD = 10
 

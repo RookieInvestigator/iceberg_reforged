@@ -51,29 +51,31 @@ export function useEntryInteractions(
     }).catch((e) => reportError('supabase', e, { op: 'like-load' }))
   }, { immediate: true })
 
+  let likeActionSeq = 0
   async function toggleItemLike() {
     const id = itemId.value
     if (!id || !isSupabaseReady()) return
+    const actionSeq = ++likeActionSeq
     updatingLike.value = true
     try {
       const result = await toggleInteraction('item', id, 'like')
-      if (id !== itemId.value) return // F12：词条已切换，丢弃过期响应
+      if (actionSeq !== likeActionSeq || id !== itemId.value) return // F12：词条已切换或已有新请求，丢弃过期响应
       liked.value = result
-      likeCount.value += result ? 1 : -1
+      likeCount.value = Math.max(0, likeCount.value + (result ? 1 : -1))
     } catch (e) {
-      if (id !== itemId.value) return
+      if (actionSeq !== likeActionSeq || id !== itemId.value) return
       alert((e as Error).message || '请先登录')
     } finally {
-      updatingLike.value = false
+      if (actionSeq === likeActionSeq) updatingLike.value = false
     }
   }
 
-  // 收藏：本地 store 优先 + 登录时异步同步 supabase（失败仅上报，不回滚）
+  // 收藏：本地 store 优先 + 登录且 Supabase 已配置时异步同步（失败仅上报，不回滚）
   function toggleFav(id: string) {
     if (!id) return
     const cur = favorites.get()
     favorites.set(cur.includes(id) ? cur.filter(i => i !== id) : [...cur, id])
-    if (u.value) {
+    if (u.value && isSupabaseReady()) {
       toggleInteraction('item', id, 'favorite').catch((e) => reportError('supabase', e, { op: 'favorite-sync' }))
     }
   }

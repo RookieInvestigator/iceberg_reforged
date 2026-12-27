@@ -45,6 +45,14 @@ export function resolveRouteSeo(path: string, params?: Record<string, unknown>):
       canonicalPath: '/',
     }
   }
+  if (normPath === '/v4') {
+    return {
+      title: `实验版 · ${SITE_NAME}`,
+      description: SITE_DEFAULT_DESC,
+      canonicalPath: '/v4',
+      noindex: true,
+    }
+  }
   if (normPath === '/home') {
     // /home 是站内导航中心（大量页面链接到这里），保留页面本身；
     // 但 canonical 归一到主图 /，避免「两个首页」分散权重、GSC 判重复。
@@ -59,24 +67,6 @@ export function resolveRouteSeo(path: string, params?: Record<string, unknown>):
       title: `手册 · ${SITE_NAME}`,
       description: `中文兔子洞冰山图站点手册，完整解释 ${CATEGORY_COUNT} 个分类、标签划定标准与冰山图相关概念、人物和作品索引。`,
       canonicalPath: '/handbook/',
-    }
-  }
-  if (normPath === '/features') {
-    // 暂时关闭：维护页不收录
-    return {
-      title: `专题维护中 · ${SITE_NAME}`,
-      description: '专题暂时关闭整理中，恢复后会重新开放。可先浏览冰山图与术语表。',
-      canonicalPath: '/features/',
-      noindex: true,
-    }
-  }
-  if (normPath.startsWith('/features/')) {
-    const slug = String(params?.slug || normPath.slice('/features/'.length))
-    return {
-      title: `专题维护中 · ${SITE_NAME}`,
-      description: '专题暂时关闭整理中，恢复后会重新开放。可先浏览冰山图与术语表。',
-      canonicalPath: `/features/${slug}/`,
-      noindex: true,
     }
   }
   if (normPath.startsWith('/category/')) {

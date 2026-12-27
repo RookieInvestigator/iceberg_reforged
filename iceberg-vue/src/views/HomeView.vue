@@ -49,7 +49,10 @@ function setLang(code: string) { lang.set(code as 'zh' | 'en' | 'ja') }
 
 const loaded = ref(false)
 onMounted(() => {
-  requestAnimationFrame(() => { loaded.value = true })
+  requestAnimationFrame(() => {
+    loaded.value = true
+    document.dispatchEvent(new CustomEvent('vue-ready'))
+  })
   // 移动端检测（SSR 阶段 window 不存在，安全跳过；hydrate 后由 onMounted 修正）
   if (typeof window.matchMedia === 'function') {
     mobileMq = window.matchMedia('(max-width: 859px)')
@@ -130,10 +133,10 @@ onUnmounted(() => {
   <main class="ds-home" :class="{ 'ds-home--loaded': loaded }">
     <div ref="ringEl" class="ds-ring" aria-hidden="true"></div>
 
-    <!-- 全页液态背景（头尾完全透明融入） -->
+    <!-- 全页液态背景（头尾完全透明融入，叠加 V4 破晓橙 × 冰川蓝微弱氛围层） -->
     <div class="ds-bg" aria-hidden="true">
       <!-- 流体背景：配色与亮暗/饱和统一在 src/lib/bgTheme.ts 调，勿在此改色值 -->
-      <LiquidGradient v-bind="BG_COLORS" :seed="bgSeed" :turb-iter="7" :brightness="BG_TUNING.brightness" :saturation="BG_TUNING.saturation" :dark-shift="BG_TUNING.darkShift" />
+      <LiquidGradient v-bind="BG_COLORS" :seed="bgSeed" :turb-iter="7" :fps="30" :brightness="BG_TUNING.brightness" :saturation="BG_TUNING.saturation" :dark-shift="BG_TUNING.darkShift" />
       <span class="ds-bg-vignette"></span>
     </div>
 
@@ -164,18 +167,20 @@ onUnmounted(() => {
         <div class="ds-hero-left">
           <!-- 历史上的今天：一行文字（今天的事件 / 无事件仅日期 + 名称） -->
           <button class="ds-today group inline-flex items-baseline gap-2 border-none bg-transparent cursor-pointer p-0 text-sm text-white-52 text-left transition-colors duration-200 hover:text-accent-soft" @click="router.push('/on-this-day')">
-            <span class="font-mono text-white-85 tracking-[0.04em]">{{ String(today.getMonth() + 1).padStart(2, '0') }}.{{ String(today.getDate()).padStart(2, '0') }}</span>
+            <span class="font-mono tabular-nums text-white-85 tracking-[0.04em]">{{ String(today.getMonth() + 1).padStart(2, '0') }}.{{ String(today.getDate()).padStart(2, '0') }}</span>
             <span class="text-white-22" aria-hidden="true">｜</span>
             <span v-if="todayEvent" class="max-w-[36ch] overflow-hidden text-ellipsis whitespace-nowrap">{{ todayEvent.year }} · {{ todayEvent.title }}</span>
             <span v-else class="max-w-[36ch] overflow-hidden text-ellipsis whitespace-nowrap">{{ t('navOnThisDay') }}</span>
             <span class="transition-transform duration-200 group-hover:translate-x-[3px]" aria-hidden="true">→</span>
           </button>
 
-          <h1 class="m-0 font-sans text-[clamp(2.1rem,5.2vw,3rem)] max-[639px]:text-[2.3rem] font-bold tracking-[0.12em] leading-[1.3] text-text-primary">{{ t('siteTitle') }}</h1>
+          <div class="ds-title-block">
+            <p class="ds-kicker">Chinese Oddities Iceberg · Reforged</p>
+            <h1 class="m-0 font-sans text-[clamp(2.1rem,5.2vw,3rem)] max-[639px]:text-[2.3rem] font-black tracking-[0.14em] leading-[1.26] text-white-95">{{ t('siteTitle') }}</h1>
+            <p class="m-0 mt-2 text-xs text-white-40 tabular-nums tracking-[0.04em]">{{ statsText }}</p>
+          </div>
 
-          <p class="m-0 text-xs text-white-35">{{ statsText }}</p>
-
-          <!-- 主卡区：冰山图 2×2（左下），3D 冰山 / 古籍各占右上右下（词条星图降至文字入口） -->
+          <!-- 主卡区：冰山图 2×2（左下），3D 冰山 / 古籍各占右上右下（保留经典构图，融入 V4 暗曜石玻璃质感） -->
           <div class="ds-cards">
             <button class="ds-cta ds-card--main" @click="router.push('/')">
               <span class="ds-main-top">
@@ -194,12 +199,13 @@ onUnmounted(() => {
             </button>
           </div>
 
-          <!-- 文字入口 -->
+          <!-- 文字入口（新增 V4 快捷入口，保持原清爽横向列表） -->
           <nav class="flex flex-wrap gap-[1.1rem]" aria-label="Secondary">
-            <button class="border-none bg-transparent p-0 text-left text-xs text-white-32 no-underline cursor-pointer transition-colors duration-200 hover:text-white-85" @click="router.push('/stars')">{{ t('homeCtaStarsTitle') }}</button>
-            <button class="border-none bg-transparent p-0 text-left text-xs text-white-32 no-underline cursor-pointer transition-colors duration-200 hover:text-white-85" @click="router.push('/handbook')">{{ t('homeGlossary') }}</button>
-            <button type="button" class="border-none bg-transparent p-0 text-left text-xs text-white-32 no-underline cursor-pointer transition-colors duration-200 hover:text-white-85" @click="showAbout = true">{{ t('homeAbout') }}</button>
-            <button type="button" class="border-none bg-transparent p-0 text-left text-xs text-white-32 no-underline cursor-pointer transition-colors duration-200 hover:text-white-85" @click="showLinks = true">{{ t('homeLinks') }}</button>
+            <button class="border-none bg-transparent p-0 text-left text-xs text-accent-soft no-underline cursor-pointer transition-colors duration-200 hover:text-white-95" @click="router.push('/v4')">{{ t('homeNavV4') }}</button>
+            <button class="border-none bg-transparent p-0 text-left text-xs text-white-35 no-underline cursor-pointer transition-colors duration-200 hover:text-white-90" @click="router.push('/stars')">{{ t('homeCtaStarsTitle') }}</button>
+            <button class="border-none bg-transparent p-0 text-left text-xs text-white-35 no-underline cursor-pointer transition-colors duration-200 hover:text-white-90" @click="router.push('/handbook')">{{ t('homeGlossary') }}</button>
+            <button type="button" class="border-none bg-transparent p-0 text-left text-xs text-white-35 no-underline cursor-pointer transition-colors duration-200 hover:text-white-90" @click="showAbout = true">{{ t('homeAbout') }}</button>
+            <button type="button" class="border-none bg-transparent p-0 text-left text-xs text-white-35 no-underline cursor-pointer transition-colors duration-200 hover:text-white-90" @click="showLinks = true">{{ t('homeLinks') }}</button>
             <!-- 开发模式专属：数据总览入口（生产构建不存在） -->
             <button v-if="isDev" type="button" class="border-none bg-transparent p-0 text-left text-xs text-white-20 no-underline cursor-pointer transition-colors duration-200 hover:text-white-70" @click="router.push('/dev-data')">开发数据 <span class="text-white-15">· DEV</span></button>
           </nav>
@@ -226,18 +232,19 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
-/* ═══ 基调：原版暗色深海（黑蓝橙） × DeepSeek 布局 ═══ */
+/* ═══ 基调：原版暗色深海（黑蓝橙） × V4 暗曜石玻璃与破晓渐变微调 ═══ */
 .ds-home {
   position: relative; min-height: 100dvh;
   display: flex; flex-direction: column;
+  background: #050505;
   color: var(--color-text-primary);
-  font-family: 'Noto Sans SC', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  font-family: var(--font-sans);
   -webkit-font-smoothing: antialiased;
-  opacity: 0; transition: opacity 0.8s ease;
   --page-pad: clamp(1.25rem, 4vw, 2.5rem);
   --page-max: 1280px;
 }
-.ds-home--loaded { opacity: 1; }
+.ds-home--loaded .ds-bg,
+.ds-home--loaded .ds-berg-wrap { opacity: 1; }
 
 .ds-ring {
   position: fixed; left: -20px; top: -20px;
@@ -248,21 +255,23 @@ onUnmounted(() => {
 
 /* 左上角工具组：语言切换 + 登录/用户入口 */
 .ds-top-left {
-  position: absolute; top: 0.9rem; left: calc(max(var(--page-pad), calc((100vw - var(--page-max)) / 2 + var(--page-pad))) - 0.675rem);
+  position: absolute; top: calc(0.9rem + var(--bulletin-offset, 0px)); left: calc(max(var(--page-pad), calc((100vw - var(--page-max)) / 2 + var(--page-pad))) - 0.675rem);
   z-index: 5;
   display: flex; align-items: center; gap: 0.5rem;
 }
 
-/* 悬浮语言切换（外缘对齐区块文字左缘，再左移内 padding 使文字光学对齐） */
+/* 悬浮语言切换（V4 暗曜石玻璃质感，外缘与文字左缘光学对齐） */
 .ds-lang {
   display: inline-flex; padding: 2px; gap: 1px;
-  background: var(--white-07); border-radius: 999px;
-  backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+  background: rgba(8, 10, 14, 0.58);
+  border: 1px solid var(--white-10);
+  border-radius: 999px;
+  backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
 }
 .ds-lang button {
   border: none; background: none; cursor: pointer;
   padding: 0.18rem 0.55rem; border-radius: 999px;
-  font-size: var(--font-tiny); font-weight: 400; color: var(--white-45);
+  font-size: var(--font-tiny); font-weight: 400; color: var(--white-48);
   transition: all 0.2s ease;
 }
 .ds-lang button.is-active { background: var(--white-14); color: var(--color-text-primary); }
@@ -274,14 +283,17 @@ onUnmounted(() => {
 .ds-user {
   display: inline-flex; align-items: center; gap: 0.35rem;
   padding: 0.18rem 0.55rem; border-radius: 999px;
-  border: none; background: var(--white-07);
-  backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
-  font-size: var(--font-tiny); font-weight: 400; color: var(--white-55);
+  border: 1px solid var(--white-10);
+  background: rgba(8, 10, 14, 0.58);
+  backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+  font-size: var(--font-tiny); font-weight: 400; color: var(--white-58);
   cursor: pointer;
-  transition: color 0.2s, background 0.2s;
+  transition: color 0.2s, background 0.2s, border-color 0.2s;
 }
 .ds-user:hover {
-  color: var(--color-accent-soft); background: var(--white-14);
+  color: var(--color-accent-soft);
+  background: rgba(16, 20, 28, 0.78);
+  border-color: rgba(255, 154, 60, 0.28);
 }
 .ds-user:focus-visible {
   outline: 2px solid var(--color-accent); outline-offset: 2px; border-radius: 999px;
@@ -292,13 +304,15 @@ onUnmounted(() => {
   box-shadow: 0 0 8px rgba(255, 179, 111, 0.6);
 }
 
-/* ═══ 全页背景（头尾透明融入） ═══ */
-.ds-bg { position: absolute; inset: 0; z-index: 0; overflow: hidden; }
+/* ═══ 全页背景（融合 V4 破晓橙 × 冰川蓝微弱氛围斜光） ═══ */
+.ds-bg { position: absolute; inset: 0; z-index: 0; overflow: hidden; opacity: 0; transition: opacity 0.65s ease; }
 .ds-bg-vignette {
   position: absolute; inset: 0; pointer-events: none;
   background:
+    radial-gradient(ellipse 46% 36% at 10% 6%, rgba(255, 106, 6, 0.14) 0%, transparent 70%),
+    radial-gradient(ellipse 52% 38% at 88% 8%, rgba(122, 173, 221, 0.12) 0%, transparent 72%),
     radial-gradient(ellipse 120% 80% at 50% 40%, transparent 55%, rgba(0, 0, 10, 0.38) 100%),
-    linear-gradient(180deg, rgba(0, 0, 10, 0.45) 0%, rgba(0, 0, 10, 0.20) 50%, rgba(0, 0, 10, 0.70) 100%);
+    linear-gradient(180deg, rgba(0, 0, 10, 0.45) 0%, rgba(0, 0, 10, 0.20) 50%, rgba(0, 0, 10, 0.74) 100%);
 }
 
 /* ═══ Hero ═══ */
@@ -312,13 +326,32 @@ onUnmounted(() => {
 }
 .ds-hero-left {
   width: 100%; max-width: 640px;
-  display: flex; flex-direction: column; align-items: flex-start; gap: 1.6rem;
+  display: flex; flex-direction: column; align-items: flex-start; gap: 1.5rem;
   pointer-events: auto;
 }
 
-/* 主卡区：冰山图 2×2（左下）+ 古籍/3D（右上右下），同一玻璃卡语言 */
+.ds-title-block {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
+
+.ds-kicker {
+  margin: 0 0 0.5rem;
+  font-size: var(--font-micro);
+  letter-spacing: 0.36em;
+  text-transform: uppercase;
+  color: var(--white-38);
+}
+
+/* 主卡区：冰山图 2×2（左下）+ 古籍/3D（右上右下），同步 V4 暗曜石玻璃质感 */
 .ds-cards { display: grid; grid-template-columns: 2fr 1fr; grid-template-rows: 1fr 1fr; gap: 0.75rem; width: 100%; }
-.ds-card--main { grid-row: 1 / 3; justify-content: space-between; }
+.ds-card--main {
+  grid-row: 1 / 3;
+  justify-content: space-between;
+  border-color: rgba(255, 154, 60, 0.22);
+  background: linear-gradient(145deg, rgba(255, 106, 6, 0.08) 0%, rgba(8, 10, 14, 0.62) 60%);
+}
 .ds-card--main .ds-cta-title { font-size: 1.25rem; }
 .ds-card--main .ds-cta-desc { font-size: var(--font-sm); }
 .ds-main-top {
@@ -327,33 +360,36 @@ onUnmounted(() => {
 .ds-cta-arrow {
   align-self: flex-end;
   font-size: 1.1rem; line-height: 1;
-  color: var(--white-60);
+  color: var(--color-accent-soft);
   transition: transform 0.25s ease;
 }
 .ds-card--main:hover .ds-cta-arrow { transform: translateX(4px); }
 .ds-cta {
   display: flex; flex-direction: column; gap: 0.3rem; text-align: left;
   padding: 0.95rem 1.05rem;
-  border-radius: 14px;
-  border: 1px solid var(--white-14);
-  background: var(--white-055);
-  backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+  border-radius: 12px;
+  border: 1px solid var(--white-12);
+  background: rgba(8, 10, 14, 0.56);
+  backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
   cursor: pointer;
-  transition: transform 0.25s ease, border-color 0.25s ease, box-shadow 0.25s ease, background 0.25s ease;
+  transition: transform 0.22s var(--ease-out), border-color 0.22s var(--ease-out), box-shadow 0.22s var(--ease-out), background 0.22s var(--ease-out);
 }
 .ds-cta:hover {
   transform: translateY(-2px);
-  background: var(--white-09);
-  box-shadow: 0 14px 38px rgba(0, 0, 0, 0.35);
+  border-color: rgba(255, 154, 60, 0.38);
+  background: rgba(14, 18, 26, 0.72);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.10), 0 14px 36px rgba(0, 0, 0, 0.42);
 }
 .ds-cta:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
-.ds-cta-title { font-size: var(--font-base); font-weight: 700; color: var(--color-text-primary); }
-.ds-cta-desc { font-size: var(--font-xs); line-height: 1.55; color: var(--white-45); white-space: pre-line; }
+.ds-cta-title { font-size: var(--font-base); font-weight: 700; color: var(--color-text-primary); letter-spacing: 0.03em; }
+.ds-cta-desc { font-size: var(--font-xs); line-height: 1.55; color: var(--white-50); white-space: pre-line; }
 
 /* ═══ 全屏粒子冰山层（纯装饰：不可点击，不拦截事件） ═══ */
 .ds-berg-wrap {
   position: absolute; inset: 0; z-index: 1;
   width: 100%; height: 100%;
+  opacity: 0; transition: opacity 0.8s ease;
   pointer-events: none;
 }
 .ds-berg-space {
@@ -412,7 +448,7 @@ onUnmounted(() => {
   .ds-today { justify-content: center; max-width: 100%; }
 
   /* 标题居中 */
-  .ds-hero-left > h1 { text-align: center; }
+  .ds-title-block { align-items: center; text-align: center; }
 
   /* 卡片区：主卡全宽横排 + 副卡双列，触摸友好 */
   .ds-cards {
@@ -481,7 +517,7 @@ onUnmounted(() => {
 .ds-wip-sep { opacity: 0.5; }
 
 @media (prefers-reduced-motion: reduce) {
-  .ds-home { transition: none; opacity: 1; }
+  .ds-bg, .ds-berg-wrap { transition: none; opacity: 1; }
   .ds-ring { display: none; }
 }
 </style>

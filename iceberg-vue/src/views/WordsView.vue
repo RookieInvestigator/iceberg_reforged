@@ -191,10 +191,10 @@ const hoveredNeighborCountText = computed(() => {
   if (!hovered.value) return ''
   const tierTag =
     hovered.value.starClass === 'primary'
-      ? '主星'
+      ? t('wordsStarPrimary')
       : hovered.value.starClass === 'sub'
-        ? '副星'
-        : '游离星'
+        ? t('wordsStarSub')
+        : t('wordsStarDrift')
   const capCount = Math.min(hovered.value.degree, hovered.value.maxLinks)
   return `${tierTag} · ${t('wordsNeighbors').replace('{count}', String(capCount))}`
 })
@@ -764,7 +764,7 @@ onUnmounted(() => {
             <ArrowLeft :size="13" :stroke-width="1.9" />
             <span>{{ t('wordsBackToMap') }}</span>
           </button>
-          <router-link v-else to="/home" class="cosmos-brand">词条星图</router-link>
+          <router-link v-else to="/home" class="cosmos-brand">{{ t('homeCtaStarsTitle') }}</router-link>
 
           <span class="cosmos-sep" aria-hidden="true" />
 
@@ -914,7 +914,7 @@ onUnmounted(() => {
 
     <!-- ── 悬浮暗星曜半透明透视卡（保留全屏星图原生交互，支持点击空白退场）── -->
     <Transition name="cosmos-panel">
-      <aside v-if="currentView" class="cosmos-panel" aria-label="星标详情">
+      <aside v-if="currentView" class="cosmos-panel" :aria-label="t('wordsPanelAria')">
       <header class="cosmos-panel-head">
         <div class="cosmos-panel-title-wrap">
           <span class="cosmos-diamond cosmos-diamond--lg" :style="{ backgroundColor: currentView.categoryColor }" />

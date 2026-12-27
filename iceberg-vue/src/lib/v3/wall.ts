@@ -3,7 +3,7 @@ import { mulberry32 } from '../iceberg3d/prng'
 import type { V3Item } from './keys'
 
 const CAT_CLASS_MAX = 64
-export const CAT_SHAPE_COUNT = 15
+export const CAT_SHAPE_COUNT = 16
 export const DRIFT_SLOTS = 12
 const DRIFT_X = [-3, 2, -1, 3, -2, 1, 0, 2, -3, 1, -1, 3]
 const DRIFT_Y = [-4, 1, 3, -2, 0, -3, 2, 4, -1, 2, -4, 1]

@@ -258,6 +258,10 @@ export class BergScene {
   private touchStartY = 0
   private touchLastY = 0
   private touchActive = false
+  /** 本次触摸是否产生过明显位移（用于区分轻点与滑动，避免滑动被当成退出点击） */
+  private touchMoved = false
+  /** 刚进入第三幕的短暂保护期（秒）：期间忽略退出点击，防手指落下/抬起被误判为点背景 */
+  private readingGuardUntil = 0
 
   // 数据与块阵
   private nodes: BergNode[] = []
@@ -1997,6 +2001,8 @@ export class BergScene {
     this.clearHover()
     this.offsetX.target = 0
     this.offsetY.target = 0
+    // 保护期：进入第三幕的这一次手势抬起、以及紧随其后的轻点，都不应立刻退出阅读。
+    this.readingGuardUntil = this.timer.getElapsed() + 0.6
 
     this.applyReadingStageLayout()
 
@@ -2898,14 +2904,16 @@ export class BergScene {
     this.touchStartY = e.touches[0].clientY
     this.touchLastY = e.touches[0].clientY
     this.touchActive = true
+    this.touchMoved = false
   }
 
   private onTouchMove = (e: TouchEvent) => {
-    if (this.disposed || !this.touchActive || e.touches.length !== 1 || this.orbitMode || this.phase !== 'berg') {
-      return
-    }
+    if (this.disposed || !this.touchActive || e.touches.length !== 1) return
     const x = e.touches[0].clientX
     const y = e.touches[0].clientY
+    // 无论哪个阶段都记录位移：第三幕据此区分「轻点退出」与「滑动阅读」，避免误触退出。
+    if (Math.hypot(x - this.touchStartX, y - this.touchStartY) > 10) this.touchMoved = true
+    if (this.orbitMode || this.phase !== 'berg') return
     const dxTotal = x - this.touchStartX
     const dyTotal = y - this.touchStartY
     if (Math.abs(dxTotal) > 10 && Math.abs(dxTotal) > Math.abs(dyTotal) * 1.15) {
@@ -2979,8 +2987,12 @@ export class BergScene {
       }
     }
 
+    // 触屏（coarsePointer）的拖拽/旋转一律交给 onTouchMove 判定：
+    // 单指纵向滑动是下潜，横向滑动才是旋转。若在这里用 5px 阈值抢先 setOrbitMode，
+    // 会把纵向滑动也判成旋转，onTouchMove 又因 orbitMode 直接 return —— 手机上就再也下滚不了。
     if (
       this.isPointerDown &&
+      !this.coarsePointer &&
       this.phase === 'berg' &&
       this.pointerDownPos.distanceTo(this._dragVec.set(e.clientX, e.clientY)) > 5
     ) {
@@ -3043,6 +3055,13 @@ export class BergScene {
     }
 
     if (this.phase === 'reading') {
+      // 第三幕防误触：
+      // 1) 进入后的保护期内忽略退出（手指抬起/惯性轻点最容易误判）；
+      // 2) 触屏上滑动过（isDragging / touch 移动）不当作退出点击 —— 用户是在滑面板或翻页；
+      // 3) 面板（z-index 高于 canvas）自己的点击不会走到这里，这里只处理点 canvas 空白区。
+      if (this.timer.getElapsed() < this.readingGuardUntil) return
+      // 触屏：滑动过（touchMoved）就不当退出点击；只有轻点 canvas 空白区才退出
+      if (this.coarsePointer && (this.isDragging || this.touchMoved)) return
       this.exitReading()
       return
     }

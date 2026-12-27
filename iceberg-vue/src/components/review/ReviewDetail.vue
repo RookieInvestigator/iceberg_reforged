@@ -66,6 +66,7 @@ watch(() => [props.row?.id, props.item?.id, props.edits], () => {
 }, { immediate: true, deep: true })
 
 const byLabel = computed(() => {
+  if (!props.row?.userId) return '匿名访客（未登录提交）'
   if (props.byName) return props.byName
   if (props.nameState === 'pending') return '解析中…'
   if (props.nameState === 'ok') return '未设昵称（前端显示匿名）'
@@ -165,7 +166,7 @@ function revert(f: Field) {
   <div v-else class="rd">
     <div class="rd-body no-scrollbar">
       <header class="rd-head">
-        <h2 class="rd-title">{{ item?.title || row.itemId }}</h2>
+        <h2 class="rd-title">{{ item?.title || (row.itemId === '__site__' ? '站点综合反馈' : row.itemId) }}</h2>
         <p class="rd-sub">
           <span class="rd-by-name">提交者：{{ byLabel }}</span>
           <span class="rd-id">{{ row.itemId }}</span>

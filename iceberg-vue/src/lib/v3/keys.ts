@@ -1,7 +1,7 @@
 import type { InjectionKey, Ref, ShallowRef } from 'vue'
 import type { IcebergItem } from '../data'
 import type { EntryView } from '../iceberg/entryView'
-import type { CategoryRecord, ContributorRecord, ExtraRecord, ReadingRecord } from '../iceberg/appendix'
+import type { CategoryRecord, ContributorRecord, EntityRecord, ExtraRecord, ReadingRecord } from '../iceberg/appendix'
 import type { ReferenceLink } from '../injectionKeys'
 import type { TrailNode } from '../iceberg/useTrail'
 
@@ -29,6 +29,7 @@ export interface V3Dataset {
   contributors: Map<string, ContributorRecord[]>
   extra: Map<string, ExtraRecord[]>
   categoryRecords: Map<string, CategoryRecord[]>
+  entities: Map<string, EntityRecord>
 }
 
 export interface V3SearchState {

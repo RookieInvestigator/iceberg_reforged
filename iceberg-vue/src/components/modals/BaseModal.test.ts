@@ -69,4 +69,30 @@ describe('BaseModal', () => {
     expect(wrapper.emitted('close')).toHaveLength(1)
     wrapper.unmount()
   })
+
+  it('弹窗内按住拖选文字移到遮罩外松开不关闭，直接点遮罩才关闭', async () => {
+    const wrapper = mount(BaseModal, {
+      props: { title: '测试' },
+      slots: { default: '<p class="body-copy">可复制的词条正文内容</p>' },
+      attachTo: document.body,
+    })
+    const overlay = document.body.querySelector('.modal-overlay') as HTMLElement
+    const copy = document.body.querySelector('.body-copy') as HTMLElement
+
+    // 模拟在弹窗内部按下开始划选文字，拖到弹窗外遮罩上松开触发 click(target=overlay)
+    copy.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))
+    overlay.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    await nextTick()
+    expect(document.body.querySelector('.modal-overlay')).toBeTruthy()
+    await new Promise((r) => setTimeout(r, 260))
+    expect(wrapper.emitted('close')).toBeUndefined()
+
+    // 直接点击遮罩背景时应正常触发关闭
+    overlay.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))
+    overlay.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    await nextTick()
+    await new Promise((r) => setTimeout(r, 260))
+    expect(wrapper.emitted('close')).toHaveLength(1)
+    wrapper.unmount()
+  })
 })

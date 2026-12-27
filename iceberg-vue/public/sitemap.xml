@@ -6,8 +6,7 @@
      （深链是 #id 的 hash），全站正文全靠这 15 页进入 HTML。
      /home/ 不收：它是站内导航中心，canonical 已归一到主图 /（避免双首页分权），
      提交它等于主动提交一个 canonical 指向别处的重复页，GSC 会判「重复/已忽略」。
-     /features/ 不收：唯一一篇 000-placeholder.md 是演示样例，被 PLACEHOLDER_SLUG 过滤后
-     列表页只剩「暂无专题文章」254 字，属于薄内容。等有真实专题再加回来。 -->
+      -->
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
   <url>
     <loc>__SITE_ORIGIN__/</loc>
