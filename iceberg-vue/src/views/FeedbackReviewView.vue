@@ -371,7 +371,7 @@ onUnmounted(() => {
       </select>
       <span v-if="loading" class="fr-src">载入中…</span>
       <select v-model="kindFilter" class="dev-input">
-        <option value="all">全部类型</option><option value="link">含链接</option><option value="desc">含描述</option>
+        <option value="all">全部类型</option><option value="site">站点反馈</option><option value="link">含链接</option><option value="desc">含描述</option>
         <option value="title">含标题</option><option value="meta">含分类/标签</option><option value="unsupported">未知字段</option>
       </select>
       <label class="dev-check"><input v-model="undecidedOnly" type="checkbox" /> 只看未决（隐藏已决定）</label>

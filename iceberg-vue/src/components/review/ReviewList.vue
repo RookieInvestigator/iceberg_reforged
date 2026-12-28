@@ -26,7 +26,7 @@ const KIND_LABEL: Record<string, string> = { link: '链接', desc: '描述', tit
       <span class="rl-main">
         <span class="rl-title">{{ titles[r.itemId] || r.itemId }}</span>
         <span class="rl-meta">
-          <span class="rl-kind">{{ KIND_LABEL[kindOf(r)] }}</span>
+          <span class="rl-kind">{{ r.itemId === '__site__' ? '站点' : KIND_LABEL[kindOf(r)] }}</span>
           <span v-if="r.status !== 'open'" class="rl-status" :class="'s-' + r.status">
             {{ r.status === 'accepted' ? (r.applied ? '已合入' : '已采纳') : r.status === 'rejected' ? '已驳回' : r.status }}
           </span>

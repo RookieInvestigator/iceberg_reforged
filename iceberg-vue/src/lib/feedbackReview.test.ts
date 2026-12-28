@@ -150,6 +150,7 @@ describe('工作台筛选 filterReviewRows（库状态 / 类型 / 未决 / 关�
 
   it('kind 按字段命中；unsupported 是「有未知字段」专桶', () => {
     expect(filterReviewRows(rows, decisions, { ...base, kind: 'link' }).map((r) => r.id)).toEqual(['2'])
+    expect(filterReviewRows([...rows, row('site', { itemId: '__site__' })], decisions, { ...base, kind: 'site' }).map((r) => r.id)).toEqual(['site'])
     expect(filterReviewRows(rows, decisions, { ...base, kind: 'desc' }).map((r) => r.id)).toEqual(['1'])
     expect(filterReviewRows(rows, decisions, { ...base, kind: 'unsupported' }).map((r) => r.id)).toEqual(['4'])
   })

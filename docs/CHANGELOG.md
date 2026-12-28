@@ -3,6 +3,38 @@
 每个版本一条：**版本号 — 日期 — 变更要点**。日期以 git 提交或当日工作为准，
 版本号沿用历史编号。只记读者关心的结论，实现细节见提交历史。
 
+## v7.0.1 — 2026-12-28 — V4 移动端抽屉回归 · WebGL 文本渲染修复 · 加载页/滚动锁修复
+
+### V4 移动端与筛选面板
+
+- 合并 zip 版 V4 交互：`BaseModal` / `V4EntryDialog` / `V4Settings` / `V4Shortcuts`
+  恢复移动端底部抽屉（`mobileSheet`、抓手、下拉关闭手势与过渡动画）；
+  `V4EntryDialog` 恢复移动端「更多互动」菜单与精简单行底栏；恢复全局共享控件样式。
+- 修复移动端筛选面板缺少入场动画：桌面卡片与底部抽屉各自提供淡入/上滑动效；
+  移除 `V4CommandBar` 中包在 `Teleport` 根节点外的无效 `<transition>`（消除 Vue 警告）。
+- 恢复 `/v4` 预渲染路由与 `v4Html()`。
+
+### WebGL2 文本渲染
+
+- 消除 Shader 未定义行为：修复 `GLYPH_FS`、`PING_FS` 两处反向 `smoothstep`；
+  `exp(-pow(x, 2.0))` 改为乘法避免 `pow` 负底数未定义；采样器显式 `precision highp sampler2D`。
+- 抗锯齿改为 `fwidth(d)` 导数自适应；统一 `glyphScale` 与 `pxScale`，修复小字号投影尺度不一致。
+- 新增渲染调试参数：`?glDpr=0.75..3` 强制逻辑 DPR、`?glScale=1` 固定渲染比例、
+  `?glGovernor=0` 关闭动态分辨率、`?glDebug=fill|stroke|shadow|combined` 分通道输出。
+
+### 修复
+
+- **从词条详情跳 Handbook 后无法滚动**：`IndexV4View` 停用时关闭词条详情弹窗，
+  释放 KeepAlive 保留的 overlay 滚动锁。
+- **返回首页时先闪首页再闪加载页**：`AppShell` 页面就绪时即使遮罩当前隐藏，也会取消
+  `beforeEach` 排下的延迟显示定时器。
+- 首页移除右上角 PWA「安装应用」按钮（设置面板内安装入口保留）。
+
+### 反馈审核工作台
+
+- 类型筛选新增「站点反馈」（`item_id = '__site__'`），左侧列表站点行类型角标显示「站点」，
+  无需再靠关键词搜索网站级反馈。
+
 ## v7.0.0 — 2026-12-27 — 16 分类体系 · V4 海报 ASCII 开场 · 数据同步至 1531 条
 
 ### 分类体系重构（上游 API 同步）

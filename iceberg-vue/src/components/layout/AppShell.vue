@@ -123,10 +123,15 @@ function hideShield(delay = 0) {
 }
 
 function maybeReleaseShield(force = false) {
-  if (shieldHidden) return
   if (shieldHoldActive && !force) return
   if (!force && !windowFullyLoaded && !vueReadySeen) return
   if (!vueReadySeen && !routeEntered) return
+  // 页面已就绪时，即使遮罩当前仍是隐藏状态，也必须取消 beforeEach 排下的「延迟显示」定时器；
+  // 否则快跳转会先正常显示新页面，600ms 后遮罩又被盖上来（闪一下加载页）
+  if (shieldHidden) {
+    window.clearTimeout(shieldShowTimer)
+    return
+  }
   hideShield(SHIELD_FADE_OUT_DELAY)
 }
 

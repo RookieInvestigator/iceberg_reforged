@@ -148,7 +148,7 @@ export function acceptedIds(rows: FeedbackRow[], decisions: DecisionMap): string
 /** 拉取范围：与 Supabase 查询的 `status=eq.X` 一一对应（all = 不加过滤） */
 export type ReviewScope = 'open' | 'accepted' | 'rejected' | 'all'
 /** 类型筛选：unsupported 是「有未知字段」这一特殊桶 */
-export type ReviewKind = 'all' | 'link' | 'desc' | 'title' | 'meta' | 'unsupported'
+export type ReviewKind = 'all' | 'site' | 'link' | 'desc' | 'title' | 'meta' | 'unsupported'
 
 export interface ReviewFilter {
   scope: ReviewScope
@@ -175,7 +175,8 @@ export function filterReviewRows(
 ): FeedbackRow[] {
   let list = rows
   if (f.scope !== 'all') list = list.filter((r) => r.status === f.scope)
-  if (f.kind === 'unsupported') list = list.filter((r) => r.unsupported.length > 0)
+  if (f.kind === 'site') list = list.filter((r) => r.itemId === '__site__')
+  else if (f.kind === 'unsupported') list = list.filter((r) => r.unsupported.length > 0)
   else if (f.kind !== 'all') list = list.filter((r) => !!(r as unknown as Record<string, unknown>)[f.kind])
   if (f.undecidedOnly) list = list.filter((r) => !decisions[r.id])
   const q = f.query.trim().toLowerCase()
