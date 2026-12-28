@@ -175,7 +175,8 @@ describe('on-this-day.csv integrity', () => {
   const validIds = new Set(Object.keys(idIndex as Record<string, unknown>))
 
   it('contains valid dates in MM-DD order, non-empty titles, and valid linked item IDs', () => {
-    expect(events.length).toBeGreaterThanOrEqual(300)
+    // 事件条数由人工策展增删，不设固定条数下限；只保证文件非空 + 逐条结构合法
+    expect(events.length).toBeGreaterThan(0)
     for (let i = 0; i < events.length; i++) {
       const ev = events[i]
       expect(parseDateParam(ev.date, 2024), `无效日期: ${ev.date} (${ev.title})`).not.toBeNull()
