@@ -88,7 +88,42 @@ let tooltipActiveId: string | null = null
 let lastPointerTouch = false
 let disposed = false
 
-const fontFamily = '"Noto Sans SC", system-ui, -apple-system, sans-serif'
+const DEFAULT_FONT_FAMILY = '"Noto Sans SC", system-ui, -apple-system, sans-serif'
+
+// 调试：?glFont=fallback|missing|<本机字体名> 覆盖 V4 字形图集的字体栈，
+// ?glFontWeight=300|400|500... 覆盖字重（默认 700），用于模拟回退到细字体的设备
+function resolveFontConfig(): { fontFamily: string; fontWeight: number } {
+  const fallback = { fontFamily: DEFAULT_FONT_FAMILY, fontWeight: 700 }
+  if (typeof window === 'undefined') return fallback
+  const sp = new URLSearchParams(window.location.search)
+  const raw = sp.get('glFont')
+  let fontFamily = fallback.fontFamily
+  let fontWeight = fallback.fontWeight
+  const presets: Record<string, { family: string; weight: number }> = {
+    fallback: { family: 'system-ui, -apple-system, sans-serif', weight: 700 },
+    missing: { family: '"__NoSuchFont__", system-ui, -apple-system, sans-serif', weight: 700 },
+    'yahei-light': { family: '"Microsoft YaHei Light", "Microsoft YaHei UI Light", "Microsoft YaHei", sans-serif', weight: 300 },
+    'pingfang-light': { family: '"PingFang SC", -apple-system, sans-serif', weight: 300 },
+    'misans-light': { family: '"MiSans Light", "MiSans", sans-serif', weight: 300 },
+    'harmony-light': { family: '"HarmonyOS Sans SC Light", "HarmonyOS Sans SC", sans-serif', weight: 300 },
+    'sourcehan-light': { family: '"Source Han Sans SC Light", "Source Han Sans SC", sans-serif', weight: 300 },
+    'noto-light': { family: '"Noto Sans SC Light", "Noto Sans SC", sans-serif', weight: 300 },
+  }
+  if (raw && presets[raw]) {
+    fontFamily = presets[raw].family
+    fontWeight = presets[raw].weight
+  } else if (raw && /^[\w一-龥 .-]+$/.test(raw)) {
+    fontFamily = `"${raw}", system-ui, -apple-system, sans-serif`
+  }
+  const fwRaw = sp.get('glFontWeight')
+  if (fwRaw) {
+    const n = Number(fwRaw)
+    if (Number.isFinite(n)) fontWeight = Math.max(100, Math.min(900, Math.round(n / 100) * 100))
+  }
+  return { fontFamily, fontWeight }
+}
+
+const { fontFamily, fontWeight } = resolveFontConfig()
 
 const activeProxyBox = computed<V4ItemBox | null>(() => {
   const layout = layoutRef.value
@@ -175,7 +210,7 @@ function measureAdvance(ch: string, px: number): number {
     measureCtx = c.getContext('2d')
   }
   if (measureCtx) {
-    measureCtx.font = `700 ${px}px ${fontFamily}`
+    measureCtx.font = `${fontWeight} ${px}px ${fontFamily}`
     return measureCtx.measureText(ch).width
   }
   return ch.charCodeAt(0) < 128 ? px * 0.56 : px
@@ -347,7 +382,7 @@ function buildAssetsAndAtlas() {
   atlasHandle?.cancel()
   ctx.perfStats.value = { ...ctx.perfStats.value, atlasStage: 'loading', atlasProgress: 0 }
 
-  atlasHandle = createProgressiveSdfAtlas(stage0Chars, fullChars, fontFamily, 700)
+  atlasHandle = createProgressiveSdfAtlas(stage0Chars, fullChars, fontFamily, fontWeight)
   glEngine?.uploadSdfAtlas(atlasHandle.atlas)
 
   let stage0LayoutDone = false

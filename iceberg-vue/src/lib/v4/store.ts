@@ -197,11 +197,13 @@ export const showWallBlur = storedAtom<boolean>('iceberg-v4-wall-blur', true)
 /** V4 进阶设置：每次打开此页都播放开场动效（仍跳过深链与筛选参数链接） */
 export const v4AlwaysPlayIntro = storedAtom<boolean>('iceberg-v4-always-intro', false)
 
-/** V4 专属 3D 背景开关（独立存储，不污染 V3 共享的 iceberg-bg-mode 键） */
-export type V4BgMode = 'black' | 'static' | 'liquid' | '3d'
+/** V4 专属 3D / ASCII 背景开关（独立存储，不污染 V3 共享的 iceberg-bg-mode 键） */
+export type V4BgMode = 'black' | 'static' | 'liquid' | '3d' | 'ascii'
 export const v4Bg3d = storedAtom<boolean>('iceberg-v4-bg-3d', false)
+export const v4BgAscii = storedAtom<boolean>('iceberg-v4-bg-ascii', import.meta.env.DEV)
 
-export const v4BgMode = computed([bgMode, v4Bg3d], (m, is3d): V4BgMode => {
+export const v4BgMode = computed([bgMode, v4Bg3d, v4BgAscii], (m, is3d, isAscii): V4BgMode => {
+  if (isAscii && import.meta.env.DEV) return 'ascii'
   if (is3d) return '3d'
   if (m === 'dynamic') return 'liquid'
   if (m === 'black' || m === 'static' || m === 'liquid') return m
@@ -209,6 +211,13 @@ export const v4BgMode = computed([bgMode, v4Bg3d], (m, is3d): V4BgMode => {
 })
 
 export function setV4BgMode(mode: V4BgMode) {
+  if (mode === 'ascii') {
+    if (!import.meta.env.DEV) return
+    v4Bg3d.set(false)
+    v4BgAscii.set(true)
+    return
+  }
+  v4BgAscii.set(false)
   if (mode === '3d') {
     v4Bg3d.set(true)
     return
@@ -228,12 +237,14 @@ export const showScrollProgress = storedAtom<boolean>('iceberg-v3-scroll-progres
 export function applySimpleMode() {
   baseApplySimpleMode()
   v4Bg3d.set(false)
+  v4BgAscii.set(false)
   showScrollProgress.set(false)
 }
 
 export function applyStandardMode() {
   baseApplyStandardMode()
   v4Bg3d.set(false)
+  v4BgAscii.set(false)
   v4ShowTooltip.set(true)
   v4RenderPreset.set('standard')
   v4Density.set('airy')
@@ -246,12 +257,14 @@ export function applyStandardMode() {
 export function applyUltraMode() {
   v4RenderPreset.set('ultra')
   floatMode.set('none')
+  v4BgAscii.set(false)
   showScrollProgress.set(true)
 }
 
 export function resetV4Settings() {
   applyStandardMode()
   v4Bg3d.set(false)
+  v4BgAscii.set(false)
   v4ShowTooltip.set(true)
   fontSize.set('md')
   sortMode.set('default')

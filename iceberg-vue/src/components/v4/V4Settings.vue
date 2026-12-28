@@ -441,6 +441,7 @@ const wallEffectToggles = computed(() => [
               <button type="button" class="v4-seg-btn" :class="{ 'is-on': dbg === 'black' }" @click="setBgMode('black')">{{ t('v4BgBlack') }}</button>
               <button type="button" class="v4-seg-btn" :class="{ 'is-on': dbg === 'static' }" @click="setBgMode('static')">{{ t('bgStatic') }}</button>
               <button type="button" class="v4-seg-btn" :class="{ 'is-on': dbg === 'liquid' }" @click="setBgMode('liquid')">{{ t('bgLiquid') }}</button>
+              <button v-if="isDev" type="button" class="v4-seg-btn" :class="{ 'is-on': dbg === 'ascii' }" @click="setBgMode('ascii')">{{ t('v4BgAscii') }}</button>
               <button v-if="isDev" type="button" class="v4-seg-btn" :class="{ 'is-on': dbg === '3d' }" @click="setBgMode('3d')">{{ t('v4Bg3d') }}</button>
             </div>
           </div>

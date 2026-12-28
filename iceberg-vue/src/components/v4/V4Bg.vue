@@ -16,6 +16,7 @@ import { reducedMotion as userReducedMotion, v4BgMode, v4RenderPreset } from '..
 import LiquidGradient from '../layout/LiquidGradient.vue'
 
 const V4Bg3D = defineAsyncComponent(() => import('./V4Bg3D.vue'))
+const AsciiParticles = import.meta.env.DEV ? defineAsyncComponent(() => import('../home/AsciiParticles.vue')) : null
 
 const mode = v4BgMode
 const preset = v4RenderPreset
@@ -130,6 +131,100 @@ function onWallPointer(e: Event) {
 const liquidShift = computed(() => Math.min(0.8, Math.pow(scrollDepth.value, 0.86) * 0.8))
 const liquidScale = computed(() => (preset.value === 'ultra' ? 0.35 : 0.65))
 const liquidSeed = ref(Math.floor(Math.random() * 1001))
+
+// ── ASCII 粒子图形背景（3 张 SVG 图形切换 + 鼠标斥力 + 滚动/指针视差） ──
+const asciiCanvasRef = ref<HTMLElement | null>(null)
+let asciiFine = false
+let asciiRaf = 0
+let asciiTx = 0
+let asciiTy = 0
+let asciiX = 0
+let asciiY = 0
+let asciiVx = 0
+let asciiVy = 0
+let asciiLastNow = 0
+
+function applyAsciiTransform() {
+  const canvas = asciiCanvasRef.value
+  if (!canvas) return
+  const depth = scrollDepth.value
+  canvas.style.transform = `perspective(1400px) translate3d(${(asciiX * 6).toFixed(2)}px, ${(asciiY * 4 - depth * 60).toFixed(2)}px, 0) rotateX(${(asciiY * 0.25).toFixed(3)}deg) rotateY(${(-asciiX * 0.3).toFixed(3)}deg) scale(1.05)`
+}
+
+function stepAsciiParallax(now: number) {
+  asciiRaf = 0
+  if (mode.value !== 'ascii' || isFrozen.value || !pageActive) return
+  const dt = asciiLastNow > 0 ? Math.min(0.032, Math.max(0.001, (now - asciiLastNow) * 0.001)) : 0.016
+  asciiLastNow = now
+  // 弹簧力学：指针移动后背景有轻微惯性/回弹，与首页入口磁吸保持同一物理语言
+  const stiffness = 130
+  const damping = 18
+  asciiVx += (-stiffness * (asciiX - asciiTx) - damping * asciiVx) * dt
+  asciiVy += (-stiffness * (asciiY - asciiTy) - damping * asciiVy) * dt
+  asciiX += asciiVx * dt
+  asciiY += asciiVy * dt
+  applyAsciiTransform()
+  if (
+    Math.abs(asciiTx - asciiX) > 0.002
+    || Math.abs(asciiTy - asciiY) > 0.002
+    || Math.abs(asciiVx) > 0.01
+    || Math.abs(asciiVy) > 0.01
+  ) {
+    asciiRaf = requestAnimationFrame(stepAsciiParallax)
+  } else {
+    asciiX = asciiTx
+    asciiY = asciiTy
+    asciiVx = 0
+    asciiVy = 0
+    asciiLastNow = 0
+  }
+}
+
+function onAsciiPointerMove(e: PointerEvent) {
+  if (mode.value !== 'ascii' || isFrozen.value || !pageActive || !asciiFine) return
+  asciiTx = (e.clientX / window.innerWidth - 0.5) * 2
+  asciiTy = (e.clientY / window.innerHeight - 0.5) * 2
+  if (!asciiRaf) {
+    asciiLastNow = performance.now()
+    asciiRaf = requestAnimationFrame(stepAsciiParallax)
+  }
+}
+
+function bindAsciiParallax() {
+  if (typeof window === 'undefined') return
+  asciiFine = window.matchMedia('(pointer: fine)').matches
+  window.addEventListener('pointermove', onAsciiPointerMove, { passive: true })
+  applyAsciiTransform()
+}
+
+function unbindAsciiParallax() {
+  if (typeof window === 'undefined') return
+  window.removeEventListener('pointermove', onAsciiPointerMove)
+  if (asciiRaf) {
+    cancelAnimationFrame(asciiRaf)
+    asciiRaf = 0
+  }
+  asciiVx = 0
+  asciiVy = 0
+  asciiLastNow = 0
+}
+
+watch(mode, (m) => {
+  if (typeof window === 'undefined') return
+  if (m === 'ascii') bindAsciiParallax()
+  else unbindAsciiParallax()
+}, { immediate: true })
+
+watch(scrollDepth, () => {
+  if (mode.value === 'ascii') applyAsciiTransform()
+})
+
+watch(isFrozen, (frozen) => {
+  if (frozen && asciiRaf) {
+    cancelAnimationFrame(asciiRaf)
+    asciiRaf = 0
+  }
+})
 
 // ── 水下气泡系统（严格在 28% 动态水面以下，上浮并在不同高度自然渐隐消失） ──
 const BUBBLE_COUNT = 84
@@ -325,6 +420,7 @@ onMounted(() => {
   bindStableObserver()
   refreshFps()
   syncBubbleLoop()
+  if (mode.value === 'ascii') applyAsciiTransform()
 })
 onActivated(() => {
   pageActive = true
@@ -345,6 +441,7 @@ onDeactivated(() => {
   }
   if (scrollStopTimer) window.clearTimeout(scrollStopTimer)
   if (hoverStopTimer) window.clearTimeout(hoverStopTimer)
+  if (mode.value === 'ascii') unbindAsciiParallax()
 })
 onUnmounted(() => {
   pageActive = false
@@ -354,6 +451,7 @@ onUnmounted(() => {
   if (bubbleRaf) cancelAnimationFrame(bubbleRaf)
   if (scrollStopTimer) window.clearTimeout(scrollStopTimer)
   if (hoverStopTimer) window.clearTimeout(hoverStopTimer)
+  unbindAsciiParallax()
   wallEl = null
 })
 </script>
@@ -725,7 +823,15 @@ onUnmounted(() => {
       />
     </div>
 
-    <!-- 3. 3D 冰山背景（直接复用站内 /3d 冰山引擎） -->
+    <!-- 3. ASCII 粒子图形背景（DEV 专属：3 张 SVG 图形切换 + 鼠标斥力 + 视差） -->
+    <div v-if="AsciiParticles && mode === 'ascii'" class="v4-ascii-layer" aria-hidden="true">
+      <div ref="asciiCanvasRef" class="v4-ascii-canvas-wrap">
+        <component :is="AsciiParticles" :interactive="true" :paused="isOverlay" />
+      </div>
+      <div class="v4-ascii-scrim" />
+    </div>
+
+    <!-- 4. 3D 冰山背景（直接复用站内 /3d 冰山引擎） -->
     <V4Bg3D
       v-if="mode === '3d'"
       :scrollDepth="scrollDepth"
@@ -1129,5 +1235,26 @@ onUnmounted(() => {
   .v4-top-glow {
     transform: none;
   }
+}
+
+/* ── ASCII 视差背景 ── */
+.v4-ascii-layer {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  background: #03050a;
+}
+.v4-ascii-canvas-wrap {
+  position: absolute;
+  inset: 0;
+  will-change: transform;
+}
+.v4-ascii-scrim {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse 82% 62% at 50% 32%, rgba(3, 5, 10, 0) 0%, rgba(3, 5, 10, 0.28) 62%, rgba(2, 4, 9, 0.78) 100%),
+    linear-gradient(180deg, rgba(3, 5, 10, 0.56) 0%, rgba(3, 5, 10, 0.22) 30%, rgba(3, 5, 10, 0.62) 72%, rgba(3, 5, 10, 0.92) 100%);
 }
 </style>

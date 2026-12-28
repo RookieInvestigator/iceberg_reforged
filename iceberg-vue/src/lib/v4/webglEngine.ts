@@ -358,10 +358,15 @@ void main() {
   float baseStrokeA = v_isNew > 0.5
     ? min(1.0, u_newStrokeA + newBoost * u_newLumBoost)
     : u_strokeA;
-  float strokeW = baseStrokeW * u_dpr;
+  // 描边宽度不得超过 SDF 图集在字形外侧可表达的最大距离，避免超大 stroke 采样触到 cell 边界产生方块
+  float maxStrokeW = edge * SDF_R * pxScale * 0.92;
+  float strokeW = min(baseStrokeW * u_dpr, maxStrokeW);
   float strokeA = baseStrokeA * (1.0 - darkT);
+  // 描边只允许出现在字形外侧（d > 0），内侧门控为 0：
+  // 旧实现 oc 在整个字形内部恒为 1，细笔画/低 sharpness 下 fc < 1 时背后的黑色描边会透进文字内部
+  float outsideGate = smoothstep(0.0, max(0.01, aa), d);
   float oc = (strokeW > 0.01 && strokeA > 0.002)
-    ? clamp(0.5 - (d - strokeW) / max(0.01, aa * 2.0), 0.0, 1.0) * strokeA
+    ? clamp(0.5 - (d - strokeW) / max(0.01, aa * 2.0), 0.0, 1.0) * outsideGate * strokeA
     : 0.0;
 
   // 可调投影：严格限制模糊半径在 SDF 可表达距离内并在 sVal→0 处归零，杜绝字框灰底
@@ -377,7 +382,8 @@ void main() {
     float edgeFade = smoothstep(0.0, 0.12, sVal);
     // smoothstep 要求 edge0 < edge1：用 1 - smoothstep(内缘, 模糊半径) 表达反向渐变
     float shadowCoverage = 1.0 - smoothstep(-0.5 * u_dpr, blurPx, sd);
-    shadowA = shadowCoverage * edgeFade * u_shadowA * (1.0 - darkT);
+    // 投影同样只落在字形外侧，避免细笔画内部被投影灰化
+    shadowA = shadowCoverage * edgeFade * outsideGate * u_shadowA * (1.0 - darkT);
   }
 
   float bgA = max(oc, shadowA);

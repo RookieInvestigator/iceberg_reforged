@@ -9,6 +9,7 @@ const UserModal = defineAsyncComponent(() => import('../modals/UserModal.vue'))
 const CopyrightModal = defineAsyncComponent(() => import('../modals/CopyrightModal.vue'))
 
 const { t } = useI18n()
+const isDev = import.meta.env.DEV
 const ctx = inject(V4_CTX_KEY, null)
 const u = userAtom
 const supReady = isSupabaseReady()
@@ -44,6 +45,7 @@ onMounted(() => {
 
     <nav class="v4-mast-nav" :aria-label="t('v4MastNavAria')">
       <RouterLink to="/home">{{ t('navHome') }}</RouterLink>
+      <RouterLink v-if="isDev" to="/home-v4">{{ t('homeNavHomeV4') }}</RouterLink>
       <button v-if="ctx" type="button" @click="ctx.openOnThisDay()">{{ t('onThisDay') }}</button>
       <RouterLink v-else to="/on-this-day">{{ t('onThisDay') }}</RouterLink>
       <RouterLink to="/3d">3D</RouterLink>

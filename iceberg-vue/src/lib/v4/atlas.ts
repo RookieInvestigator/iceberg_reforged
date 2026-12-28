@@ -10,7 +10,7 @@ import {
 
 const IDB_NAME = 'iceberg-v4-sdf-cache'
 const IDB_STORE = 'atlas'
-const ATLAS_VERSION = 'v4.3'
+const ATLAS_VERSION = 'v4.4'
 
 export interface SdfAtlasData {
   key: string
@@ -152,7 +152,6 @@ export function createProgressiveSdfAtlas(
   const patchListeners: Array<(indices: number[], pixels: Uint8Array, advances: Float32Array) => void> = []
   const stageListeners: Array<(stage: 'partial' | 'ready', progress: number) => void> = []
   let cancelled = false
-  let activeWorker: Worker | null = null
 
   function emitPatch(indices: number[], pixels: Uint8Array, advances: Float32Array) {
     for (const fn of patchListeners) fn(indices, pixels, advances)
@@ -187,64 +186,23 @@ export function createProgressiveSdfAtlas(
     emitPatch(indices, batchPixels, batchAdv)
   }
 
-  function runWorkerBatch(chars: string[], baseOffset: number, reportStage: boolean, chunkSize = 160): Promise<boolean> {
-    if (chars.length === 0 || typeof Worker === 'undefined') return Promise.resolve(false)
-    return new Promise((resolve) => {
-      let worker: Worker
-      try {
-        worker = new Worker(new URL('./sdfWorker.ts', import.meta.url), { type: 'module' })
-      } catch {
-        resolve(false)
-        return
-      }
-      activeWorker = worker
-      const reqId = Math.floor(Math.random() * 1e9)
-      const cellArea = SDF_CELL * SDF_CELL
-
-      worker.onmessage = (e) => {
-        if (cancelled || e.data?.reqId !== reqId) return
-        if (e.data.type === 'chunk') {
-          const { start, count, pixels, advances } = e.data as {
-            start: number
-            count: number
-            pixels: Uint8Array
-            advances: Float32Array
-          }
-          const indices: number[] = new Array(count)
-          for (let i = 0; i < count; i++) {
-            const idx = baseOffset + start + i
-            indices[i] = idx
-            const slice = pixels.subarray(i * cellArea, (i + 1) * cellArea)
-            blitCell(atlas.data, width, idx, slice)
-            atlas.advances[idx] = advances[i]
-          }
-          emitPatch(indices, pixels, advances)
-          if (reportStage) {
-            const pct = (baseOffset + start + count) / total
-            emitStage('partial', Math.min(0.99, pct))
-          }
-        } else if (e.data.type === 'done') {
-          worker.terminate()
-          if (activeWorker === worker) activeWorker = null
-          resolve(true)
-        } else {
-          worker.terminate()
-          if (activeWorker === worker) activeWorker = null
-          resolve(false)
+  const done = (async () => {
+    // 必须等页面 CSS @font-face 的 Noto Sans SC 真正加载完再烘焙字形：
+    // Worker 的 OffscreenCanvas 读不到 document 字体，会静默回退到设备系统字体；
+    // 因此在主线程用 document canvas 光栅化，并按小批次分片执行避免阻塞交互。
+    if (typeof document !== 'undefined' && document.fonts?.load) {
+      const primaryFamily = fontFamily.split(',')[0].trim()
+      if (primaryFamily.includes('Noto Sans SC')) {
+        try {
+          await document.fonts.load(`${fontWeight} ${SDF_FONT_SIZE}px ${primaryFamily}`, '中文测试')
+          await document.fonts.ready
+        } catch {
+          // 字体加载失败时保留系统字体兜底，不至于卡死首屏
         }
       }
+    }
+    if (cancelled) return
 
-      worker.onerror = () => {
-        worker.terminate()
-        if (activeWorker === worker) activeWorker = null
-        resolve(false)
-      }
-
-      worker.postMessage({ type: 'build', reqId, chars, font, chunkSize })
-    })
-  }
-
-  const done = (async () => {
     const db = await openDb()
     if (cancelled) return
 
@@ -265,27 +223,21 @@ export function createProgressiveSdfAtlas(
       return
     }
 
-    // 阶段 0：优先烘焙首屏第一层级 + 常用标点 / 星标
-    const s0Slice = uniqueFull.slice(0, stage0Count)
-    const s0Ok = await runWorkerBatch(s0Slice, 0, true, 80)
-    if (!s0Ok && !cancelled) {
-      rasterizeSyncRange(0, stage0Count)
+    // 阶段 0：优先烘焙首屏第一层级 + 常用标点 / 星标（主线程分片，每片让出事件循环）
+    for (let i = 0; i < stage0Count; i += 48) {
+      if (cancelled) return
+      rasterizeSyncRange(i, Math.min(stage0Count, i + 48))
+      await new Promise((r) => setTimeout(r, 0))
     }
     if (cancelled) return
     emitStage('partial', stage0Count / total)
 
     // 阶段 1：后台增量补全剩余汉字（完成后持久化至 IndexedDB）
-    if (stage0Count < uniqueFull.length) {
-      const s1Slice = uniqueFull.slice(stage0Count)
-      const s1Ok = await runWorkerBatch(s1Slice, stage0Count, true)
-      if (!s1Ok && !cancelled) {
-        for (let i = stage0Count; i < uniqueFull.length; i += 64) {
-          if (cancelled) return
-          rasterizeSyncRange(i, Math.min(uniqueFull.length, i + 64))
-          emitStage('partial', Math.min(0.99, (i + 64) / total))
-          await new Promise((r) => setTimeout(r, 0))
-        }
-      }
+    for (let i = stage0Count; i < uniqueFull.length; i += 64) {
+      if (cancelled) return
+      rasterizeSyncRange(i, Math.min(uniqueFull.length, i + 64))
+      emitStage('partial', Math.min(0.99, (i + 64) / total))
+      await new Promise((r) => setTimeout(r, 0))
     }
     if (cancelled) return
 
@@ -304,10 +256,6 @@ export function createProgressiveSdfAtlas(
     onStage(cb) { stageListeners.push(cb) },
     cancel() {
       cancelled = true
-      if (activeWorker) {
-        activeWorker.terminate()
-        activeWorker = null
-      }
     },
     done,
   }

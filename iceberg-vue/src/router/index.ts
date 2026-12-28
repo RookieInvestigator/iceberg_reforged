@@ -48,6 +48,7 @@ const router = createRouter({
 
 // 开发专用路由：构建时 tree-shake 掉
 if (import.meta.env.DEV) {
+  router.addRoute({ path: '/home-v4', component: () => import('../views/HomeV4View.vue') })
   router.addRoute({ path: '/appendix-edit', component: () => import('../views/AppendixEditView.vue'), meta: { devTool: true } })
   // 副表整表编辑：按表组织（不按词条），直接铺开一张副表改行
   router.addRoute({ path: '/appendix-tables', component: () => import('../views/AppendixTablesView.vue'), meta: { devTool: true } })

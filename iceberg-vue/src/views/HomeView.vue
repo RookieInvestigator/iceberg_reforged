@@ -200,6 +200,7 @@ onUnmounted(() => {
           <!-- 文字入口（新增 V4 快捷入口，保持原清爽横向列表） -->
           <nav class="flex flex-wrap gap-[1.1rem]" aria-label="Secondary">
             <button class="border-none bg-transparent p-0 text-left text-xs text-accent-soft no-underline cursor-pointer transition-colors duration-200 hover:text-white-95" @click="router.push('/v4')">{{ t('homeNavV4') }}</button>
+            <button v-if="isDev" class="border-none bg-transparent p-0 text-left text-xs text-white-35 no-underline cursor-pointer transition-colors duration-200 hover:text-white-90" @click="router.push('/home-v4')">{{ t('homeNavHomeV4') }}</button>
             <button class="border-none bg-transparent p-0 text-left text-xs text-white-35 no-underline cursor-pointer transition-colors duration-200 hover:text-white-90" @click="router.push('/stars')">{{ t('homeCtaStarsTitle') }}</button>
             <button class="border-none bg-transparent p-0 text-left text-xs text-white-35 no-underline cursor-pointer transition-colors duration-200 hover:text-white-90" @click="router.push('/handbook')">{{ t('homeGlossary') }}</button>
             <button type="button" class="border-none bg-transparent p-0 text-left text-xs text-white-35 no-underline cursor-pointer transition-colors duration-200 hover:text-white-90" @click="showAbout = true">{{ t('homeAbout') }}</button>
